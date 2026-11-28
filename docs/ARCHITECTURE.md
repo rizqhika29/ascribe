@@ -139,7 +139,7 @@ The owner cannot edit works, cancel licenses, move escrow, or force a verdict.
 | Reverted transaction | State is unchanged; the same permissionless call can be retried. |
 | Appeal stays inconclusive | After the appeal window plus a seven-day grace period, `reclaim_lapsed_appeal` returns the fee and bond without a new verdict. |
 | Frontend receipt finalized with an error | The client checks `txExecutionResultName`, throws, and does not report the action as successful. |
-| EOA transfer delivery | Withdrawal emits an asynchronous transfer. The client reports it as submitted; delivery is not separately acknowledged by the contract, so this remains a platform-level reconciliation limit rather than a proven credit. |
+| EOA transfer delivery | Withdrawal emits an asynchronous transfer. A live Studio run confirmed the receipt carries the expected external message and amount; the contract still does not receive a delivery acknowledgement, so reconciliation remains a platform-level limit. |
 
 ## 10. Testing strategy
 
@@ -163,6 +163,15 @@ Direct-mode tests (`genlayer-test`) run the contract in a deterministic VM with 
 - input validation and withdrawal.
 
 Mocks are matched in order, so tests clear them between adjudication and appeal phases.
+
+The hosted suite (`frontend/scripts/studio-integration.mjs`) additionally runs a real
+deployment through register, request, validator adjudication, exact-bond appeal,
+cancellation, native withdrawal, and fourteen adversarial calls. The adversarial calls
+are broadcast with an explicit gas limit so they finalize as `FINISHED_WITH_ERROR`
+instead of being stopped only by preflight simulation. See
+[STUDIO_TESTING.md](STUDIO_TESTING.md) for the matrix and transaction hashes. Hosted
+Studio cannot fast-forward time, so the successful post-window finalize/resolve/reclaim
+branches remain covered by direct-mode time travel rather than the live run.
 
 ## 11. Extension points
 

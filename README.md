@@ -67,6 +67,23 @@ The contract is deployed and wired into `frontend/.env.local`:
 
 Reads confirm the deployed config: platform fee 250 bps, review fee 100 bps, appeal bond 2000 bps, appeal window 259200 seconds, and a 604800-second lapsed-appeal recovery grace period.
 
+### Live end-to-end verification
+
+The production registry was left untouched. The same source was deployed to an isolated QA
+address and exercised against real Studio validators:
+
+- **QA contract:** `0x7a1ad9111dFD23bBE4315829df34120ab8bd1589`
+- **QA deploy tx:** `0x19428fa6563923a12bc71e30d7c13ebc7d09f8c1b950d82aa2150aa18ee01336`
+- **Result:** 20/20 scenarios passed; 14/14 adversarial calls finalized on-chain with
+  `FINISHED_WITH_ERROR` and unchanged state.
+- **Real adjudication:** approved, similarity 10000 bps, compliance 10000 bps
+  (`0x6b956ddf9775e980d7c0006b6a070e6f35fc230eca7f7ebaf92e90dccfc4be3d`).
+- **Real payout:** `withdraw` emitted a 0.01 GEN external transfer to the buyer
+  (`0x03c138412d0db2e36a47dab5bb384accb8a8f1d4dcd2c0fee781396d51debc71`).
+
+Run it with `cd frontend && node scripts/studio-integration.mjs`. Full matrix, hashes, and
+the hosted-clock limitation are in [docs/STUDIO_TESTING.md](docs/STUDIO_TESTING.md).
+
 ## Contract surface
 
 `contracts/ascribe.py`, GenLayer Intelligent Contract API v0.4.

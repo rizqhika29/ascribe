@@ -87,6 +87,12 @@ type WriteArgs = ReadArgs & {
   value?: bigint;
 };
 
+// Value transfers emit an external message. Studio's write simulation refuses
+// to estimate those calls ("sim_call: execution failed"), even though the same
+// call succeeds once a valid envelope and gas limit are supplied. Use a plain
+// fee estimate plus an explicit gas limit for these two methods only.
+const TRANSFER_METHODS = new Set(["withdraw", "withdraw_treasury"]);
+
 export async function writeAndFinalize(
   client: ReturnType<typeof createClient>,
   { address, functionName, args = [], value = 0n }: WriteArgs,
@@ -99,9 +105,23 @@ export async function writeAndFinalize(
     value,
   };
   onPhase?.("Estimating network fees");
-  const fees = await client.estimateTransactionFeesForWrite(base as never);
+  let fees;
+  if (TRANSFER_METHODS.has(functionName)) {
+    const estimate = await client.estimateTransactionFees({
+      leaderTimeunitsAllocation: 100n,
+      validatorTimeunitsAllocation: 200n,
+      rotations: [0n],
+    });
+    fees = { distribution: estimate.distribution, feeValue: estimate.feeValue };
+  } else {
+    fees = await client.estimateTransactionFeesForWrite(base as never);
+  }
   onPhase?.("Confirm in your wallet");
-  const hash = (await client.writeContract({ ...base, fees })) as `0x${string}`;
+  const hash = (await client.writeContract({
+    ...base,
+    fees,
+    ...(TRANSFER_METHODS.has(functionName) ? { gas: 10_000_000n } : {}),
+  } as never)) as `0x${string}`;
   onPhase?.("Waiting for validator consensus");
   const receipt = await client.waitForFinalization({
     hash: hash as never,
