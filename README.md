@@ -17,8 +17,6 @@ GenLayer validators read the evidence. The contract settles the money.
 
 </div>
 
-<img src="docs/landing.png" alt="Ascribe — the licensing court for AI-native creativity" width="100%" />
-
 > **A license is a promise with money behind it.** Ascribe makes that promise public,
 > adjudicated, and settleable without a platform queue or an invoice chase.
 
@@ -187,10 +185,6 @@ rather than a dashboard.
 - **Register** — two-column editor with a live preview of the registry entry.
 - **Portfolio** — withdrawable credit, created works, party licenses, and lookup by id.
 - **No demo data** — empty states are real empty states; every number comes from the contract.
-
-<img src="docs/license-record.png" alt="Ascribe license record" width="100%" />
-
-*The license record, shown with sample content to illustrate the design.*
 
 The client reads through a public client and writes through the browser wallet. It estimates
 fees, waits for finalization, checks the finalized receipt's execution result, and reloads the
