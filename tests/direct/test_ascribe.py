@@ -222,6 +222,44 @@ def test_appeal_overturns_and_returns_bond(
     )
 
 
+def test_appeal_prompt_excludes_leader_reasoning(
+    direct_vm, direct_deploy, direct_alice, direct_bob, direct_charlie
+):
+    # Only consensus-bound decision fields may cross into the appeal. The
+    # leader's free-text reasoning is display data and must never steer it.
+    contract, work_id = _deploy(direct_deploy, direct_vm, direct_alice)
+    license_id = _request(contract, direct_vm, direct_bob, work_id, 1_000)
+    _mock_evidence(direct_vm)
+    mock_llm_verdict(direct_vm, reasoning="UNVALIDATED_LEADER_REASONING_SENTINEL")
+    direct_vm.sender = direct_charlie
+    contract.adjudicate(license_id)
+    assert "UNVALIDATED_LEADER_REASONING_SENTINEL" in contract.get_license(license_id)["reasoning"]
+
+    direct_vm.clear_mocks()
+    _mock_evidence(direct_vm)
+    direct_vm.sender = direct_bob
+    direct_vm.value = 200
+    contract.appeal(license_id, "Please review the credit line", "")
+    direct_vm.value = 0
+
+    direct_vm.warp(_future())
+    direct_vm.mock_llm(
+        r"(?s)^(?!.*UNVALIDATED_LEADER_REASONING_SENTINEL).*--- APPEAL ---.*$",
+        llm_json(
+            {
+                "within_scope": True,
+                "attribution_ok": True,
+                "similarity_bps": 1_200,
+                "compliance_bps": 9_200,
+                "reasoning": "Appeal review completed.",
+                "required_fixes": [],
+            }
+        ),
+    )
+    contract.resolve_appeal(license_id)
+    assert contract.get_license(license_id)["status"] == "FINAL_APPROVED"
+
+
 def test_failed_appeal_pays_bond_to_counterparty(
     direct_vm, direct_deploy, direct_alice, direct_bob, direct_charlie
 ):
