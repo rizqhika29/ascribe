@@ -57,6 +57,16 @@ The contract **does not trust the model's approve/reject label**. It derives the
 
 Validator nodes compare the decision, scope, attribution, and similarity/compliance within 1,500 bps. A disagreement escalates through GenLayer's consensus rather than being decided by one model call.
 
+## Live on Studionet
+
+The contract is deployed and wired into `frontend/.env.local`:
+
+- **Contract:** [`0x7104cef54883195eC48e4708cbF9149AFcBA35d6`](https://explorer-studio.genlayer.com/address/0x7104cef54883195eC48e4708cbF9149AFcBA35d6)
+- **Deploy transaction:** `0x9a653b782650361cb3d585ad525c735c1cf6be39f6aa829cdea8e1ff8435289b`
+- **Network:** GenLayer Studio (chain id 61999)
+
+Reads confirm the deployed config: platform fee 250 bps, review fee 100 bps, appeal bond 2000 bps, appeal window 259200 seconds.
+
 ## Contract surface
 
 `contracts/ascribe.py`, GenLayer Intelligent Contract API v0.4.
