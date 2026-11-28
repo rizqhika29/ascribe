@@ -1,0 +1,18 @@
+[project]
+name = "ascribe"
+version = "0.1.0"
+description = "Ascribe — adjudicated licensing court for AI-era creative work, built on GenLayer."
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/direct"]
+pythonpath = ["tests/direct"]
+addopts = "-q"
+markers = [
+    "integration: tests requiring a running GenLayer network (run with gltest)",
+]
+
+[tool.pyright]
+include = ["contracts"]
+exclude = [".venv", "tests"]
+pythonVersion = "3.12"

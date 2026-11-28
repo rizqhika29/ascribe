@@ -1,0 +1,174 @@
+# Ascribe — architecture
+
+This document describes how the contract is put together, where determinism ends, how money moves, and what the current design deliberately does not do.
+
+## 1. Design goals
+
+1. **License without a platform.** A creator publishes terms and a floor; a licensee escrows a fee; the outcome is adjudicated by GenLayer consensus.
+2. **Judgment over evidence, settlement by code.** An LLM reads the work and the request. A deterministic policy maps its findings to money.
+3. **No custody of the work.** Only a public reference, the terms, and the request are stored.
+4. **Recoverable failures.** Network and LLM failures abort the transaction without corrupting state, leaving a permissionless retry path.
+5. **Auditability.** Every verdict keeps its reasoning, scores, required fixes, and appeal history on-chain.
+
+Non-goals: proving authorship, hosting media, handling video/audio directly, or acting as a general-purpose dispute court.
+
+## 2. Actors
+
+| Actor | Capabilities |
+| --- | --- |
+| **Creator** | Register/update a work, pause it, request licenses, appeal, withdraw credit. |
+| **Licensee** | Request a license with escrow, cancel before adjudication, appeal, withdraw credit. |
+| **Anyone** | Trigger `adjudicate`, `finalize`, `resolve_appeal`; read every record. |
+| **Owner** | Tune economics within hard caps, withdraw protocol fees. Cannot move escrow or edit works. |
+
+## 3. State machine
+
+```
+                 request_license (fee escrowed)
+        ┌──────────────────────────────────────────────┐
+        │                                              ▼
+   (no record) ─────────────────────────────────▶ PENDING
+                                                   │    │
+                              cancel_license       │    │  adjudicate
+                              (licensee only)      │    │
+                                                   ▼    ▼
+                                              CANCELLED  APPROVED / REJECTED
+                                                             │        │
+                                              appeal (bond)  │        │  finalize
+                                                             ▼        ▼
+                                                          APPEALED  FINAL_APPROVED /
+                                                             │       FINAL_REJECTED
+                                              resolve_appeal │
+                                                             ▼
+                                                   FINAL_APPROVED /
+                                                   FINAL_REJECTED
+```
+
+- `PENDING` — fee held in escrow; no decision yet.
+- `APPROVED` / `REJECTED` — decision recorded, appeal window open, money still in escrow.
+- `APPEALED` — a party posted the exact bond and new evidence; settlement waits for `resolve_appeal`.
+- `FINAL_*` — settled; credit is withdrawable.
+- `CANCELLED` — licensee withdrew before adjudication; full fee credited back.
+
+Only one decision path is possible from each state, and every transition is guarded. A failed consensus call reverts the transaction, so the record stays in its pre-call state and can be retried.
+
+## 4. Data model
+
+`Work`
+: `work_id`, `creator`, `title`, `media_url`, `description`, `license_terms`, `allowed_uses`, `min_fee`, `attribution_required`, `derivatives_allowed`, `active`, `created_at`, `licenses_granted`, `earnings`.
+
+`License`
+: `license_id`, `work_id`, `licensee`, `use_summary`, `derivative_url`, `fee`, `status`, `decision`, `similarity_bps`, `compliance_bps`, `within_scope`, `attribution_ok`, `reasoning`, `required_fixes`, timestamps, and the full appeal record (`appeal_by`, `appeal_by_creator`, `appeal_reason`, `appeal_evidence_url`, `appeal_bond`, `appeal_decision`).
+
+Storage uses `@gl.storage.allow` dataclasses, `TreeMap` for id lookups, and `DynArray` for insertion order. Global counters drive ids (`work_N`, `lic_N`). Escrow is tracked in a single `escrowed` accumulator that must always cover outstanding fees and bonds.
+
+## 5. Adjudication boundary
+
+The nondeterministic block is confined to `_judge`'s nested `leader_fn`, which keeps the linter's reachability rule (E010) satisfied:
+
+```
+adjudicate / resolve_appeal
+        │
+        ▼
+   _judge(work, license, is_appeal)
+        │
+        ├── deterministic: build prompt from stored fields
+        │
+        └── gl.vm.run_nondet(leader_fn, validator_fn)
+                │
+                ├── leader_fn
+                │     ├── gl.nondet.web.get(image) or gl.nondet.web.render(page)
+                │     ├── gl.nondet.exec_prompt(prompt, json, images)
+                │     └── _normalize_verdict(...)   ← deterministic policy
+                │
+                └── validator_fn
+                      ├── re-run leader_fn
+                      └── compare decision / scope / attribution
+                          and scores within 1,500 bps
+```
+
+**Why fetch inside `leader_fn`:** GenLayer's linter rejects nondeterministic calls that are not lexically reachable from the `run_nondet` closure. Both `fetch_image` and `fetch_text` are nested there.
+
+**Why normalize twice:** the leader applies the policy before returning; the validator re-runs the same policy and compares the normalized result. The model's raw `decision` field is ignored entirely.
+
+## 6. Deterministic policy
+
+`_normalize_verdict` clamps scores to 0–10,000, coerces booleans, and then applies:
+
+| Condition | Outcome |
+| --- | --- |
+| `not within_scope` | reject |
+| attribution required and `not attribution_ok` | reject |
+| derivatives disallowed and a derivative exists and similarity ≥ 6,000 | reject |
+| compliance < 7,000 | reject |
+| compliance < 6,500 | reject (redundant guard for malformed scores) |
+| otherwise | approve |
+
+The approve/reject label from the model is **not** consulted. That keeps a prompt-injected page from directly flipping the payout; it can only move the facts, which validators cross-check and which the appeal path can revisit.
+
+## 7. Money flow
+
+Escrow enters only through `request_license` (fee) and `appeal` (bond). It leaves only through `_settle`.
+
+| Event | Creator | Licensee | Treasury | Escrow |
+| --- | --- | --- | --- | --- |
+| Request | — | −fee | — | +fee |
+| Cancel | — | +fee | — | −fee |
+| Approve | +fee − platform cut | — | +platform cut | −fee |
+| Refuse | — | +fee − review cut | +review cut | −fee |
+| Appeal won by appellant | — | — | — | bond returned to appellant |
+| Appeal lost | — | — | — | bond to counterparty |
+| Final settlement | as verdict | as verdict | fee cut | fee + bond removed |
+
+Cuts use basis points over `BPS = 10_000`. `platform_fee_bps`, `review_fee_bps`, `appeal_bond_bps`, and `appeal_window_secs` are owner-configurable within caps enforced in `configure`: platform ≤ 1,500, review ≤ 1,000, bond ≤ 5,000, window ≥ 3,600 seconds.
+
+Payouts are **pull payments**: `_credit` increments `credits[address]`; `withdraw` zeroes the balance before emitting the transfer. This avoids reentrancy and lets a hostile recipient fail without blocking settlement.
+
+## 8. Access control
+
+- `register_work` / `update_work` / `set_work_active` — creator only.
+- `cancel_license` — licensee only, `PENDING` only.
+- `appeal` — licensee or work creator only, inside the window, exact bond.
+- `configure` / `withdraw_treasury` — owner only.
+- `adjudicate`, `finalize`, `resolve_appeal`, `withdraw` — permissionless (with state guards).
+
+The owner cannot edit works, cancel licenses, move escrow, or force a verdict.
+
+## 9. Failure handling
+
+| Failure | Behaviour |
+| --- | --- |
+| Work URL 5xx | `[TRANSIENT]` user error; retry later. |
+| Work URL 4xx / empty / oversized | `[EXTERNAL]` user error; settlement does not proceed. |
+| LLM error | `[LLM_ERROR]`; the leader error is propagated through consensus. |
+| Validator disagreement | GenLayer consensus escalates; the transaction only writes on agreement. |
+| Reverted transaction | State is unchanged; the same permissionless call can be retried. |
+| Recipient rejects transfer | Withdrawal fails; the credit remains and can be retried or sent elsewhere. |
+
+## 10. Testing strategy
+
+Direct-mode tests (`genlayer-test`) run the contract in a deterministic VM with mocked HTTP and LLM responses:
+
+- deploy + register smoke path;
+- fee floor and escrow accounting;
+- cancel refund;
+- approval payout split;
+- refusal refund split;
+- policy override of a model's approve label;
+- attribution rejection;
+- early finalize;
+- appeal overturn, failed appeal, exact bond, party restriction;
+- validator disagreement;
+- owner-only configuration and caps;
+- portfolio and credit views;
+- input validation and withdrawal.
+
+Mocks are matched in order, so tests clear them between adjudication and appeal phases.
+
+## 11. Extension points
+
+- **Provenance:** require a signed message from the creator or an on-chain asset reference before registration.
+- **Collaborators:** split creator proceeds by basis points at registration.
+- **Templates:** preset license families (personal, editorial, commercial, exclusive) that expand into the existing terms fields.
+- **Agent API:** a thin client so autonomous buyers can request, poll, and withdraw without a browser.
+- **Appeal panels:** optional multi-round review with escalating bonds for high-value licenses.
