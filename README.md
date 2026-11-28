@@ -11,8 +11,9 @@ GenLayer validators read the evidence. The contract settles the money.
 [![Studio](https://img.shields.io/badge/Studio-chain%2061999-111827?style=flat-square)](https://studio.genlayer.com)
 [![Tests](https://img.shields.io/badge/tests-23%20direct%20%C2%B7%2020%20live-0EA5E9?style=flat-square)](docs/STUDIO_TESTING.md)
 [![License](https://img.shields.io/badge/license-MIT-16A34A?style=flat-square)](LICENSE)
+[![CI](https://github.com/rizqhika29/ascribe/actions/workflows/ci.yml/badge.svg)](https://github.com/rizqhika29/ascribe/actions/workflows/ci.yml)
 
-[Live contract](https://explorer-studio.genlayer.com/address/0x427e39e1F9027BaF3202dd9CF65883111d53AdB9) · [Architecture](docs/ARCHITECTURE.md) · [Test evidence](docs/STUDIO_TESTING.md)
+[GitHub](https://github.com/rizqhika29/ascribe) · [Live contract](https://explorer-studio.genlayer.com/address/0x427e39e1F9027BaF3202dd9CF65883111d53AdB9) · [Architecture](docs/ARCHITECTURE.md) · [Test evidence](docs/STUDIO_TESTING.md)
 
 </div>
 
