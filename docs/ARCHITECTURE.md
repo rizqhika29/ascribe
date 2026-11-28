@@ -155,6 +155,7 @@ Direct-mode tests (`genlayer-test`) run the contract in a deterministic VM with 
 - early finalize;
 - appeal overturn, failed appeal, exact bond, party restriction;
 - appeal resolution gate and lapsed-appeal refund;
+- appeal prompt excludes leader-produced reasoning;
 - validator disagreement;
 - owner-only configuration and caps;
 - portfolio and credit views;
