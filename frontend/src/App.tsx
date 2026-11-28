@@ -6,16 +6,20 @@ import { RegisterWork, type RegisterInput } from "./components/RegisterWork";
 import { Portfolio } from "./components/Portfolio";
 import { WorkDialog } from "./components/WorkDialog";
 import { ConfigDialog } from "./components/ConfigDialog";
+import { WalletDialog } from "./components/WalletDialog";
 import { Spinner } from "./components/ui";
 import {
   CHAIN_LABELS,
   chainNameFromEnv,
   connectWallet,
+  discoverWallets,
   makeReadClient,
   makeWalletClient,
   readContract,
+  walletErrorMessage,
   writeAndFinalize,
   type ChainName,
+  type WalletOption,
 } from "./lib/genlayer";
 import { errorMessage, shortAddress, toWei } from "./lib/format";
 import type { Config, License, Portfolio as PortfolioData, Stats, Work } from "./lib/types";
@@ -50,6 +54,10 @@ export default function App() {
 
   const [account, setAccount] = useState<string | null>(null);
   const [walletClient, setWalletClient] = useState<Client | null>(null);
+  const [walletProvider, setWalletProvider] = useState<Eip1193Provider | null>(null);
+  const [walletOptions, setWalletOptions] = useState<WalletOption[]>([]);
+  const [walletPickerOpen, setWalletPickerOpen] = useState(false);
+  const [walletPickerError, setWalletPickerError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
 
   const [selected, setSelected] = useState<Work | null>(null);
@@ -111,25 +119,26 @@ export default function App() {
   }, [refresh]);
 
   useEffect(() => {
-    const provider = window.ethereum;
+    const provider = walletProvider ?? window.ethereum;
     if (!provider?.on) return;
     const onAccounts = (accounts: unknown) => {
       const list = accounts as string[];
       if (!list || list.length === 0) {
         setAccount(null);
         setWalletClient(null);
+        setWalletProvider(null);
         setPortfolio(null);
         return;
       }
       const next = list[0];
       if (!account || next.toLowerCase() !== account.toLowerCase()) {
         setAccount(next);
-        setWalletClient(makeWalletClient(chainName, next));
+        setWalletClient(makeWalletClient(chainName, next, provider));
       }
     };
     provider.on("accountsChanged", onAccounts);
     return () => provider.removeListener?.("accountsChanged", onAccounts);
-  }, [account, chainName]);
+  }, [account, chainName, walletProvider]);
 
   const loadLicense = useCallback(
     async (id: string): Promise<License | null> => {
@@ -141,9 +150,26 @@ export default function App() {
 
   const ensureWallet = async (): Promise<{ client: Client; addr: string }> => {
     if (walletClient && account) return { client: walletClient, addr: account };
-    const addr = await connectWallet(chainName);
-    const client = makeWalletClient(chainName, addr);
+    let option: WalletOption | undefined;
+    if (walletProvider) {
+      option = { id: "current", name: "Current wallet", provider: walletProvider };
+    } else {
+      const options = await discoverWallets();
+      if (options.length === 0) {
+        throw new Error("No EIP-1193 wallet detected. Install or unlock a wallet first.");
+      }
+      if (options.length > 1) {
+        setWalletOptions(options);
+        setWalletPickerOpen(true);
+        throw new Error("Choose a wallet to continue, then retry.");
+      }
+      option = options[0];
+    }
+    if (!option) throw new Error("No EIP-1193 wallet detected. Install or unlock a wallet first.");
+    const { account: addr, provider } = await connectWallet(chainName, option.provider);
+    const client = makeWalletClient(chainName, addr, provider);
     setAccount(addr);
+    setWalletProvider(provider);
     setWalletClient(client);
     return { client, addr };
   };
@@ -185,13 +211,28 @@ export default function App() {
       await action(client, addr);
       await refresh();
     } catch (error) {
-      const message = errorMessage(error);
-      setToast({
-        kind: "error",
-        text: /reject|denied|4001/i.test(message) ? "Rejected in the wallet." : message,
-      });
+      setToast({ kind: "error", text: walletErrorMessage(error) });
     } finally {
       setBusy(null);
+    }
+  };
+
+  const connectWith = async (option: WalletOption) => {
+    setConnecting(true);
+    setWalletPickerError(null);
+    try {
+      const { account: addr, provider } = await connectWallet(chainName, option.provider);
+      setAccount(addr);
+      setWalletProvider(provider);
+      setWalletClient(makeWalletClient(chainName, addr, provider));
+      setWalletPickerOpen(false);
+      setTab("portfolio");
+    } catch (error) {
+      const message = walletErrorMessage(error);
+      setWalletPickerError(message);
+      if (!walletPickerOpen) setToast({ kind: "error", text: message });
+    } finally {
+      setConnecting(false);
     }
   };
 
@@ -201,13 +242,20 @@ export default function App() {
       return;
     }
     setConnecting(true);
+    setWalletPickerError(null);
     try {
-      const addr = await connectWallet(chainName);
-      setAccount(addr);
-      setWalletClient(makeWalletClient(chainName, addr));
-      setTab("portfolio");
+      const options = await discoverWallets();
+      if (options.length === 0) {
+        throw new Error("No EIP-1193 wallet detected. Install MetaMask, Rabby, or another wallet, then refresh.");
+      }
+      if (options.length > 1) {
+        setWalletOptions(options);
+        setWalletPickerOpen(true);
+        return;
+      }
+      await connectWith(options[0]);
     } catch (error) {
-      setToast({ kind: "error", text: errorMessage(error) });
+      setToast({ kind: "error", text: walletErrorMessage(error) });
     } finally {
       setConnecting(false);
     }
@@ -216,6 +264,10 @@ export default function App() {
   const disconnect = () => {
     setAccount(null);
     setWalletClient(null);
+    setWalletProvider(null);
+    setWalletOptions([]);
+    setWalletPickerOpen(false);
+    setWalletPickerError(null);
     setPortfolio(null);
   };
 
@@ -452,6 +504,19 @@ export default function App() {
           void loadLicense(id).then((next) => next && setLicense(next));
         }}
         onClearLicense={() => setLicense(null)}
+      />
+
+      <WalletDialog
+        open={walletPickerOpen}
+        wallets={walletOptions}
+        connecting={connecting}
+        error={walletPickerError}
+        onChoose={(wallet) => void connectWith(wallet)}
+        onClose={() => {
+          if (connecting) return;
+          setWalletPickerOpen(false);
+          setWalletPickerError(null);
+        }}
       />
 
       <ConfigDialog

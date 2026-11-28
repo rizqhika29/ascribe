@@ -24,19 +24,128 @@ export function makeReadClient(chainName: ChainName) {
   return createClient({ chain: CHAINS[chainName] });
 }
 
-export function makeWalletClient(chainName: ChainName, account: string) {
-  const provider = window.ethereum;
+export type WalletOption = {
+  id: string;
+  name: string;
+  icon?: string;
+  provider: Eip1193Provider;
+};
+
+const announcedWallets = new Map<string, WalletOption>();
+let discoveryBound = false;
+
+type Eip6963Detail = {
+  info?: { uuid?: string; name?: string; icon?: string; rdns?: string };
+  provider?: Eip1193Provider;
+};
+
+function bindWalletDiscovery() {
+  if (discoveryBound || typeof window === "undefined") return;
+  discoveryBound = true;
+  window.addEventListener("eip6963:announceProvider", (event) => {
+    const detail = (event as CustomEvent<Eip6963Detail>).detail;
+    if (!detail?.provider) return;
+    const id = detail.info?.rdns || detail.info?.uuid || detail.info?.name || "browser-wallet";
+    announcedWallets.set(id, {
+      id,
+      name: detail.info?.name || "Browser wallet",
+      icon: detail.info?.icon,
+      provider: detail.provider,
+    });
+  });
+}
+
+function legacyWalletName(provider: Eip1193Provider): string {
+  if (provider.isBraveWallet) return "Brave Wallet";
+  if (provider.isMetaMask) return "MetaMask";
+  if (provider.isRabby) return "Rabby";
+  if (provider.isCoinbaseWallet) return "Coinbase Wallet";
+  if (provider.isPhantom) return "Phantom";
+  return "Browser wallet";
+}
+
+export async function discoverWallets(waitMs = 120): Promise<WalletOption[]> {
+  if (typeof window === "undefined") return [];
+  bindWalletDiscovery();
+  window.dispatchEvent(new Event("eip6963:requestProvider"));
+  await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+
+  const options: WalletOption[] = [];
+  const seen = new Set<Eip1193Provider>();
+  for (const wallet of announcedWallets.values()) {
+    if (seen.has(wallet.provider)) continue;
+    seen.add(wallet.provider);
+    options.push(wallet);
+  }
+
+  const injected = window.ethereum;
+  if (injected) {
+    const providers = Array.isArray(injected.providers) && injected.providers.length > 0
+      ? injected.providers
+      : [injected];
+    providers.forEach((provider, index) => {
+      if (seen.has(provider)) return;
+      seen.add(provider);
+      options.push({
+        id: "injected-" + index,
+        name: legacyWalletName(provider),
+        provider,
+      });
+    });
+  }
+  return options;
+}
+
+export function walletErrorMessage(error: unknown): string {
+  const record = error && typeof error === "object" ? (error as Record<string, unknown>) : {};
+  const code = typeof record.code === "number" ? record.code : undefined;
+  const message = error instanceof Error ? error.message : String(record.message ?? error ?? "");
+  if (code === 4001 || /reject|denied|4001/i.test(message)) {
+    if (/at least one account/i.test(message)) {
+      return "Wallet is locked or has no active account. Open the wallet extension, unlock it, and add or select an account first.";
+    }
+    return "Request rejected in the wallet.";
+  }
+  if (code === -32002 || /already pending/i.test(message)) {
+    return "A wallet request is already pending. Open the wallet, finish it, then try again.";
+  }
+  if (/No wallet|No EIP-1193/i.test(message)) return message;
+  return message || "Could not connect to the wallet.";
+}
+
+export function makeWalletClient(chainName: ChainName, account: string, selected?: Eip1193Provider) {
+  const provider = selected ?? window.ethereum;
   if (!provider) throw new Error("No EIP-1193 wallet detected.");
   return createClient({ chain: CHAINS[chainName], account: account as `0x${string}`, provider });
 }
 
-export async function connectWallet(chainName: ChainName): Promise<string> {
-  const provider = window.ethereum;
+export async function connectWallet(
+  chainName: ChainName,
+  selected?: Eip1193Provider,
+): Promise<{ account: string; provider: Eip1193Provider }> {
+  let provider = selected;
+  if (!provider) {
+    const wallets = await discoverWallets();
+    provider = wallets[0]?.provider ?? window.ethereum;
+  }
   if (!provider) {
     throw new Error("No wallet found. Install MetaMask, Rabby, or another EIP-1193 wallet.");
   }
-  const accounts = (await provider.request({ method: "eth_requestAccounts" })) as string[];
-  if (!accounts || accounts.length === 0) throw new Error("Wallet returned no account.");
+
+  let accounts: unknown;
+  try {
+    accounts = await provider.request({ method: "eth_requestAccounts" });
+  } catch (error) {
+    throw new Error(walletErrorMessage(error));
+  }
+  if (!Array.isArray(accounts) || accounts.length === 0) {
+    throw new Error("Wallet returned no account. Open the wallet, unlock it, and select an account.");
+  }
+  const account = accounts[0];
+  if (typeof account !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(account)) {
+    throw new Error("Wallet returned an invalid account address.");
+  }
+
   const chain = CHAINS[chainName];
   const chainId = "0x" + chain.id.toString(16);
   try {
@@ -60,10 +169,10 @@ export async function connectWallet(chainName: ChainName): Promise<string> {
         ],
       });
     } else {
-      throw error;
+      throw new Error(walletErrorMessage(error));
     }
   }
-  return accounts[0];
+  return { account, provider };
 }
 
 type ReadArgs = {
