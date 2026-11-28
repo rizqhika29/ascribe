@@ -28,6 +28,7 @@ STATUS_CANCELLED = "CANCELLED"
 STATUS_APPROVED = "APPROVED"
 STATUS_REJECTED = "REJECTED"
 STATUS_APPEALED = "APPEALED"
+STATUS_APPEAL_LAPSED = "APPEAL_LAPSED"
 STATUS_FINAL_APPROVED = "FINAL_APPROVED"
 STATUS_FINAL_REJECTED = "FINAL_REJECTED"
 
@@ -37,6 +38,10 @@ DECISION_REJECT = "reject"
 BPS = u256(10_000)
 MAX_TEXT = 3_000
 MAX_IMAGE_BYTES = 4_000_000
+# A lapsed appeal can be unwound only after this extra grace period. The
+# fallback returns the fee and bond to their owners instead of leaving funds
+# permanently escrowed when both model reads keep failing.
+APPEAL_FALLBACK_SECS = 604_800
 
 VERDICT_RUBRIC = """You are Ascribe, an independent licensing adjudicator for creative work.
 
@@ -561,6 +566,10 @@ class Ascribe(gl.contract.Contract):
         lic = self._license(license_id)
         if lic.status != STATUS_APPEALED:
             raise gl.vm.UserError(f"{ERROR_EXPECTED} Request has no appeal to resolve")
+        if _now() < lic.appeal_deadline:
+            raise gl.vm.UserError(
+                f"{ERROR_EXPECTED} Appeal window must close before resolution"
+            )
         work = self._work(lic.work_id)
         verdict = self._judge(work, lic, True)
         overturned = verdict["decision"] != lic.decision
@@ -573,6 +582,32 @@ class Ascribe(gl.contract.Contract):
         lic.reasoning = verdict["reasoning"]
         lic.required_fixes = verdict["required_fixes"]
         self._settle(work, lic, verdict["decision"], True, overturned)
+
+    @gl.public.write
+    def reclaim_lapsed_appeal(self, license_id: str) -> None:
+        """Unwind an appeal that validators could not resolve before the deadline.
+
+        The fallback deliberately makes no new merits decision: the licensee's
+        fee and the appellant's bond return to their owners, so a permanently
+        unavailable evidence source cannot strand either side's GEN.
+        """
+        lic = self._license(license_id)
+        if lic.status != STATUS_APPEALED:
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Request has no unresolved appeal")
+        if _now() < lic.appeal_deadline + u256(APPEAL_FALLBACK_SECS):
+            raise gl.vm.UserError(
+                f"{ERROR_EXPECTED} Appeal recovery window is still open"
+            )
+
+        fee = lic.fee
+        bond = lic.appeal_bond
+        self._credit(lic.licensee, fee)
+        if bond > u256(0):
+            self._credit(lic.appeal_by, bond)
+        lic.status = STATUS_APPEAL_LAPSED
+        lic.appeal_decision = "lapsed"
+        lic.appeal_deadline = u256(0)
+        self.escrowed = self.escrowed - fee - bond
 
     # --------------------------------------------------------------- withdraw
 
@@ -604,6 +639,7 @@ class Ascribe(gl.contract.Contract):
             "review_fee_bps": int(self.review_fee_bps),
             "appeal_bond_bps": int(self.appeal_bond_bps),
             "appeal_window_secs": int(self.appeal_window_secs),
+            "appeal_fallback_secs": APPEAL_FALLBACK_SECS,
         }
 
     @gl.public.view
@@ -713,6 +749,12 @@ class Ascribe(gl.contract.Contract):
         via_appeal: bool,
         overturned: bool,
     ) -> None:
+        if lic.status not in (
+            STATUS_APPROVED,
+            STATUS_REJECTED,
+            STATUS_APPEALED,
+        ):
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Request is already settled")
         fee = lic.fee
         if decision == DECISION_APPROVE:
             platform_cut = (fee * u256(self.platform_fee_bps)) // BPS
@@ -756,7 +798,10 @@ class Ascribe(gl.contract.Contract):
         use_summary = lic.use_summary
         derivative_url = lic.derivative_url
         first_decision = lic.decision
-        first_reasoning = lic.reasoning
+        # Deliberately do not feed the first reasoning into the appeal prompt.
+        # That text is leader-produced and only the decision fields are bound
+        # by validator consensus; using it here would let an unvalidated claim
+        # steer the appeal. It remains stored for display and audit only.
         appeal_reason = lic.appeal_reason if is_appeal else ""
         appeal_evidence = lic.appeal_evidence_url if is_appeal else ""
         work_is_image = _looks_like_image(media_url)
@@ -782,7 +827,6 @@ class Ascribe(gl.contract.Contract):
                 prompt
                 + "\n--- APPEAL ---\n"
                 + "First decision: " + first_decision + "\n"
-                + "First reasoning: " + first_reasoning + "\n"
                 + "Appeal grounds: " + appeal_reason + "\n"
                 + "Re-judge independently. New evidence may overturn the first decision.\n"
             )

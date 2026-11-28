@@ -1194,6 +1194,11 @@ a {
   background: #f5e1db;
 }
 
+.verdict-banner.is-lapsed {
+  color: var(--muted-foreground);
+  background: #efe9dc;
+}
+
 .verdict-seal {
   width: 32px;
   height: 32px;

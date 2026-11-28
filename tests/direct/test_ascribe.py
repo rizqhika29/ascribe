@@ -95,6 +95,13 @@ def test_approve_releases_payout_after_window(
     assert contract.get_stats()["treasury_wei"] == 25
     assert contract.get_work(work_id)["licenses_granted"] == 1
     assert contract.get_stats()["escrowed_wei"] == 0
+    # Fund conservation: every wei of the fee is either a credit or treasury.
+    assert (
+        contract.get_credit(to_hex(direct_alice))
+        + contract.get_stats()["treasury_wei"]
+        + contract.get_stats()["escrowed_wei"]
+        == 1_000
+    )
 
 
 def test_reject_refunds_fee_minus_review(
@@ -117,6 +124,12 @@ def test_reject_refunds_fee_minus_review(
     assert contract.get_credit(to_hex(direct_bob)) == 990
     assert contract.get_stats()["treasury_wei"] == 10
     assert contract.get_work(work_id)["licenses_granted"] == 0
+    assert (
+        contract.get_credit(to_hex(direct_bob))
+        + contract.get_stats()["treasury_wei"]
+        + contract.get_stats()["escrowed_wei"]
+        == 1_000
+    )
 
 
 def test_contract_overrides_permissive_llm(
@@ -191,6 +204,7 @@ def test_appeal_overturns_and_returns_bond(
     direct_vm.value = 0
     assert contract.get_license(license_id)["status"] == "APPEALED"
 
+    direct_vm.warp(_future())
     direct_vm.sender = direct_charlie
     contract.resolve_appeal(license_id)
 
@@ -199,6 +213,13 @@ def test_appeal_overturns_and_returns_bond(
     assert contract.get_credit(to_hex(direct_alice)) == 200
     assert contract.get_credit(to_hex(direct_bob)) == 990
     assert contract.get_stats()["escrowed_wei"] == 0
+    assert (
+        contract.get_credit(to_hex(direct_alice))
+        + contract.get_credit(to_hex(direct_bob))
+        + contract.get_stats()["treasury_wei"]
+        + contract.get_stats()["escrowed_wei"]
+        == 1_200
+    )
 
 
 def test_failed_appeal_pays_bond_to_counterparty(
@@ -221,6 +242,7 @@ def test_failed_appeal_pays_bond_to_counterparty(
     contract.appeal(license_id, "My use is compliant", "")
     direct_vm.value = 0
 
+    direct_vm.warp(_future())
     direct_vm.sender = direct_charlie
     contract.resolve_appeal(license_id)
 
@@ -261,6 +283,82 @@ def test_only_parties_can_appeal(
     with direct_vm.expect_revert("Only the parties"):
         contract.appeal(license_id, "I want in", "")
     direct_vm.value = 0
+
+
+def test_resolve_appeal_waits_for_window(
+    direct_vm, direct_deploy, direct_alice, direct_bob, direct_charlie
+):
+    contract, work_id = _deploy(direct_deploy, direct_vm, direct_alice)
+    license_id = _request(contract, direct_vm, direct_bob, work_id, 1_000)
+    _mock_evidence(direct_vm)
+    mock_llm_verdict(direct_vm)
+    direct_vm.sender = direct_charlie
+    contract.adjudicate(license_id)
+
+    direct_vm.sender = direct_bob
+    direct_vm.value = 200
+    contract.appeal(license_id, "Please read the new evidence", "")
+    direct_vm.value = 0
+
+    with direct_vm.expect_revert("Appeal window"):
+        contract.resolve_appeal(license_id)
+
+    direct_vm.warp(_future())
+    direct_vm.sender = direct_charlie
+    contract.resolve_appeal(license_id)
+    assert contract.get_license(license_id)["status"] == "FINAL_APPROVED"
+
+
+def test_lapsed_appeal_refunds_fee_and_bond(
+    direct_vm, direct_deploy, direct_alice, direct_bob, direct_charlie
+):
+    contract, work_id = _deploy(direct_deploy, direct_vm, direct_alice)
+    license_id = _request(contract, direct_vm, direct_bob, work_id, 1_000)
+    _mock_evidence(direct_vm)
+    mock_llm_verdict(direct_vm)
+    direct_vm.sender = direct_charlie
+    contract.adjudicate(license_id)
+
+    direct_vm.sender = direct_bob
+    direct_vm.value = 200
+    contract.appeal(license_id, "Unavailable evidence, unfortunately", "")
+    direct_vm.value = 0
+
+    direct_vm.warp(_future(11))
+    contract.reclaim_lapsed_appeal(license_id)
+
+    assert contract.get_license(license_id)["status"] == "APPEAL_LAPSED"
+    assert contract.get_credit(to_hex(direct_bob)) == 1_200
+    assert contract.get_credit(to_hex(direct_alice)) == 0
+    assert contract.get_stats()["escrowed_wei"] == 0
+    assert contract.get_stats()["treasury_wei"] == 0
+
+    with direct_vm.expect_revert("unresolved appeal"):
+        contract.reclaim_lapsed_appeal(license_id)
+
+
+def test_lapsed_appeal_waits_for_grace_period(
+    direct_vm, direct_deploy, direct_alice, direct_bob, direct_charlie
+):
+    contract, work_id = _deploy(direct_deploy, direct_vm, direct_alice)
+    license_id = _request(contract, direct_vm, direct_bob, work_id, 1_000)
+    _mock_evidence(direct_vm)
+    mock_llm_verdict(direct_vm)
+    direct_vm.sender = direct_charlie
+    contract.adjudicate(license_id)
+
+    direct_vm.sender = direct_bob
+    direct_vm.value = 200
+    contract.appeal(license_id, "Need a second look", "")
+    direct_vm.value = 0
+
+    direct_vm.warp(_future(4))
+    with direct_vm.expect_revert("recovery window"):
+        contract.reclaim_lapsed_appeal(license_id)
+
+    direct_vm.warp(_future(11))
+    contract.reclaim_lapsed_appeal(license_id)
+    assert contract.get_license(license_id)["status"] == "APPEAL_LAPSED"
 
 
 def test_validator_disagrees_when_evidence_changes(

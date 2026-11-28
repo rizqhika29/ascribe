@@ -166,6 +166,18 @@ export default function App() {
     );
   };
 
+  const confirmLicenseStatus = async (id: string, allowed: string[]) => {
+    const next = await loadLicense(id);
+    if (!next) throw new Error("The transaction finalized but the license could not be reloaded.");
+    if (!allowed.includes(next.status)) {
+      throw new Error(
+        `The transaction finalized but left the license in ${next.status}; expected ${allowed.join(" or ")}.`,
+      );
+    }
+    setLicense(next);
+    return next;
+  };
+
   const run = async (label: string, action: (client: Client, addr: string) => Promise<void>) => {
     setBusy({ label, phase: "Preparing transaction" });
     try {
@@ -260,8 +272,7 @@ export default function App() {
   const adjudicate = async (item: License) => {
     await run("Requesting adjudication", async (client) => {
       await send(client, "Requesting adjudication", { functionName: "adjudicate", args: [item.license_id] });
-      const next = await loadLicense(item.license_id);
-      setLicense(next);
+      await confirmLicenseStatus(item.license_id, ["APPROVED", "REJECTED"]);
       setToast({ kind: "ok", text: "Verdict recorded for " + item.license_id + "." });
     });
   };
@@ -269,17 +280,26 @@ export default function App() {
   const resolveAppeal = async (item: License) => {
     await run("Resolving appeal", async (client) => {
       await send(client, "Resolving appeal", { functionName: "resolve_appeal", args: [item.license_id] });
-      const next = await loadLicense(item.license_id);
-      setLicense(next);
+      await confirmLicenseStatus(item.license_id, ["FINAL_APPROVED", "FINAL_REJECTED"]);
       setToast({ kind: "ok", text: "Appeal settled for " + item.license_id + "." });
+    });
+  };
+
+  const reclaimAppeal = async (item: License) => {
+    await run("Recovering lapsed appeal", async (client) => {
+      await send(client, "Recovering lapsed appeal", {
+        functionName: "reclaim_lapsed_appeal",
+        args: [item.license_id],
+      });
+      await confirmLicenseStatus(item.license_id, ["APPEAL_LAPSED"]);
+      setToast({ kind: "ok", text: "Appeal lapsed. The fee and bond were credited back." });
     });
   };
 
   const finalize = async (item: License) => {
     await run("Finalizing settlement", async (client) => {
       await send(client, "Finalizing settlement", { functionName: "finalize", args: [item.license_id] });
-      const next = await loadLicense(item.license_id);
-      setLicense(next);
+      await confirmLicenseStatus(item.license_id, ["FINAL_APPROVED", "FINAL_REJECTED"]);
       setToast({ kind: "ok", text: "Settlement finalized. Credits are withdrawable." });
     });
   };
@@ -287,8 +307,7 @@ export default function App() {
   const cancelLicense = async (item: License) => {
     await run("Cancelling request", async (client) => {
       await send(client, "Cancelling request", { functionName: "cancel_license", args: [item.license_id] });
-      const next = await loadLicense(item.license_id);
-      setLicense(next);
+      await confirmLicenseStatus(item.license_id, ["CANCELLED"]);
       setToast({ kind: "ok", text: "Request cancelled; the escrow is credited back." });
     });
   };
@@ -302,9 +321,8 @@ export default function App() {
         args: [item.license_id, reason, evidence],
         value: bond,
       });
-      const next = await loadLicense(item.license_id);
-      setLicense(next);
-      setToast({ kind: "ok", text: "Appeal posted. Resolve it to close the record." });
+      await confirmLicenseStatus(item.license_id, ["APPEALED"]);
+      setToast({ kind: "ok", text: "Appeal posted. Resolution opens when the appeal window closes." });
     });
   };
 
@@ -429,6 +447,7 @@ export default function App() {
         onFinalize={finalize}
         onCancel={cancelLicense}
         onResolve={resolveAppeal}
+        onReclaim={reclaimAppeal}
         onRefreshLicense={(id) => {
           void loadLicense(id).then((next) => next && setLicense(next));
         }}

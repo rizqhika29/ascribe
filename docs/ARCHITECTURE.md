@@ -7,7 +7,7 @@ This document describes how the contract is put together, where determinism ends
 1. **License without a platform.** A creator publishes terms and a floor; a licensee escrows a fee; the outcome is adjudicated by GenLayer consensus.
 2. **Judgment over evidence, settlement by code.** An LLM reads the work and the request. A deterministic policy maps its findings to money.
 3. **No custody of the work.** Only a public reference, the terms, and the request are stored.
-4. **Recoverable failures.** Network and LLM failures abort the transaction without corrupting state, leaving a permissionless retry path.
+4. **Recoverable failures.** Network and LLM failures abort the transaction without corrupting state, leaving a permissionless retry path. A stalled appeal has a bounded, neutral refund fallback.
 5. **Auditability.** Every verdict keeps its reasoning, scores, required fixes, and appeal history on-chain.
 
 Non-goals: proving authorship, hosting media, handling video/audio directly, or acting as a general-purpose dispute court.
@@ -18,39 +18,30 @@ Non-goals: proving authorship, hosting media, handling video/audio directly, or 
 | --- | --- |
 | **Creator** | Register/update a work, pause it, request licenses, appeal, withdraw credit. |
 | **Licensee** | Request a license with escrow, cancel before adjudication, appeal, withdraw credit. |
-| **Anyone** | Trigger `adjudicate`, `finalize`, `resolve_appeal`; read every record. |
+| **Anyone** | Trigger `adjudicate`, `finalize`, `resolve_appeal` after its window, and `reclaim_lapsed_appeal` after the grace period; read every record. |
 | **Owner** | Tune economics within hard caps, withdraw protocol fees. Cannot move escrow or edit works. |
 
 ## 3. State machine
 
 ```
-                 request_license (fee escrowed)
-        ┌──────────────────────────────────────────────┐
-        │                                              ▼
-   (no record) ─────────────────────────────────▶ PENDING
-                                                   │    │
-                              cancel_license       │    │  adjudicate
-                              (licensee only)      │    │
-                                                   ▼    ▼
-                                              CANCELLED  APPROVED / REJECTED
-                                                             │        │
-                                              appeal (bond)  │        │  finalize
-                                                             ▼        ▼
-                                                          APPEALED  FINAL_APPROVED /
-                                                             │       FINAL_REJECTED
-                                              resolve_appeal │
-                                                             ▼
-                                                   FINAL_APPROVED /
-                                                   FINAL_REJECTED
+request_license (fee escrowed)
+  └─> PENDING
+        ├─ cancel_license (licensee) ─> CANCELLED
+        └─ adjudicate ─> APPROVED / REJECTED
+                            ├─ finalize (after window) ─> FINAL_APPROVED / FINAL_REJECTED
+                            └─ appeal (bond, inside window) ─> APPEALED
+                                                                  ├─ resolve_appeal (after window) ─> FINAL_APPROVED / FINAL_REJECTED
+                                                                  └─ reclaim_lapsed_appeal (after grace) ─> APPEAL_LAPSED
 ```
 
 - `PENDING` — fee held in escrow; no decision yet.
 - `APPROVED` / `REJECTED` — decision recorded, appeal window open, money still in escrow.
-- `APPEALED` — a party posted the exact bond and new evidence; settlement waits for `resolve_appeal`.
+- `APPEALED` — a party posted the exact bond and new evidence. `resolve_appeal` is blocked until the original appeal window closes, so an early appeal cannot foreclose the other party's window.
 - `FINAL_*` — settled; credit is withdrawable.
+- `APPEAL_LAPSED` — no new verdict was reachable before the recovery deadline; fee and bond were returned without a merits decision.
 - `CANCELLED` — licensee withdrew before adjudication; full fee credited back.
 
-Only one decision path is possible from each state, and every transition is guarded. A failed consensus call reverts the transaction, so the record stays in its pre-call state and can be retried.
+Only one decision path is possible from each state, and every transition is guarded. A failed consensus call reverts the transaction, so the record stays in its pre-call state and can be retried. If retrying an appeal is no longer productive, the lapsed-appeal path prevents permanent escrow.
 
 ## 4. Data model
 
@@ -91,6 +82,8 @@ adjudicate / resolve_appeal
 
 **Why normalize twice:** the leader applies the policy before returning; the validator re-runs the same policy and compares the normalized result. The model's raw `decision` field is ignored entirely.
 
+The validator binds the decision, scope, and attribution exactly, and the scores within 1,500 bps. The free-text `reasoning` and `required_fixes` are audit/display fields, not consensus-bound. For that reason the appeal prompt includes the first **decision** (which is bound) but never the first reasoning: unvalidated text must not steer a later, financially consequential read. Each validator independently fetches the committed URLs; URLs are not handed to the model as unverified claims.
+
 ## 6. Deterministic policy
 
 `_normalize_verdict` clamps scores to 0–10,000, coerces booleans, and then applies:
@@ -118,6 +111,7 @@ Escrow enters only through `request_license` (fee) and `appeal` (bond). It leave
 | Refuse | — | +fee − review cut | +review cut | −fee |
 | Appeal won by appellant | — | — | — | bond returned to appellant |
 | Appeal lost | — | — | — | bond to counterparty |
+| Appeal lapsed | — | +fee | — | bond to appellant; fee + bond removed |
 | Final settlement | as verdict | as verdict | fee cut | fee + bond removed |
 
 Cuts use basis points over `BPS = 10_000`. `platform_fee_bps`, `review_fee_bps`, `appeal_bond_bps`, and `appeal_window_secs` are owner-configurable within caps enforced in `configure`: platform ≤ 1,500, review ≤ 1,000, bond ≤ 5,000, window ≥ 3,600 seconds.
@@ -130,7 +124,7 @@ Payouts are **pull payments**: `_credit` increments `credits[address]`; `withdra
 - `cancel_license` — licensee only, `PENDING` only.
 - `appeal` — licensee or work creator only, inside the window, exact bond.
 - `configure` / `withdraw_treasury` — owner only.
-- `adjudicate`, `finalize`, `resolve_appeal`, `withdraw` — permissionless (with state guards).
+- `adjudicate`, `finalize`, `resolve_appeal` after the appeal window, `reclaim_lapsed_appeal` after the grace period, and `withdraw` — permissionless (with state guards).
 
 The owner cannot edit works, cancel licenses, move escrow, or force a verdict.
 
@@ -143,7 +137,9 @@ The owner cannot edit works, cancel licenses, move escrow, or force a verdict.
 | LLM error | `[LLM_ERROR]`; the leader error is propagated through consensus. |
 | Validator disagreement | GenLayer consensus escalates; the transaction only writes on agreement. |
 | Reverted transaction | State is unchanged; the same permissionless call can be retried. |
-| Recipient rejects transfer | Withdrawal fails; the credit remains and can be retried or sent elsewhere. |
+| Appeal stays inconclusive | After the appeal window plus a seven-day grace period, `reclaim_lapsed_appeal` returns the fee and bond without a new verdict. |
+| Frontend receipt finalized with an error | The client checks `txExecutionResultName`, throws, and does not report the action as successful. |
+| EOA transfer delivery | Withdrawal emits an asynchronous transfer. The client reports it as submitted; delivery is not separately acknowledged by the contract, so this remains a platform-level reconciliation limit rather than a proven credit. |
 
 ## 10. Testing strategy
 
@@ -158,9 +154,11 @@ Direct-mode tests (`genlayer-test`) run the contract in a deterministic VM with 
 - attribution rejection;
 - early finalize;
 - appeal overturn, failed appeal, exact bond, party restriction;
+- appeal resolution gate and lapsed-appeal refund;
 - validator disagreement;
 - owner-only configuration and caps;
 - portfolio and credit views;
+- fund-conservation totals for approval, refusal, and appeal settlement;
 - input validation and withdrawal.
 
 Mocks are matched in order, so tests clear them between adjudication and appeal phases.

@@ -58,6 +58,7 @@ export type Config = {
   review_fee_bps: Num;
   appeal_bond_bps: Num;
   appeal_window_secs: Num;
+  appeal_fallback_secs: Num;
 };
 
 export type Portfolio = {

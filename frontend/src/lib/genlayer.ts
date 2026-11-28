@@ -108,5 +108,27 @@ export async function writeAndFinalize(
     interval: 3000,
     retries: 160,
   });
+  assertExecutionSucceeded(receipt, hash);
   return { hash, receipt, fees };
+}
+
+/**
+ * A finalized transaction is not automatically a successful one: GenVM can
+ * finish consensus with an error or a nondeterministic disagreement. Refuse to
+ * report success unless the receipt says the call actually returned a value.
+ */
+function assertExecutionSucceeded(receipt: { txExecutionResultName?: string; txExecutionResult?: number; statusName?: string }, hash: string) {
+  if (receipt.statusName && receipt.statusName !== "FINALIZED") {
+    throw new Error(`Transaction ${hash} is ${receipt.statusName}, not finalized. No state change was recorded.`);
+  }
+  if (receipt.txExecutionResultName && receipt.txExecutionResultName !== "FINISHED_WITH_RETURN") {
+    throw new Error(
+      `Transaction ${hash} finalized without success (${receipt.txExecutionResultName}). No state change was recorded.`,
+    );
+  }
+  if (typeof receipt.txExecutionResult === "number" && receipt.txExecutionResult !== 1) {
+    throw new Error(
+      `Transaction ${hash} finalized without success (code ${receipt.txExecutionResult}). No state change was recorded.`,
+    );
+  }
 }

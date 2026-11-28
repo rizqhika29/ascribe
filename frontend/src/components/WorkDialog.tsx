@@ -27,6 +27,7 @@ export function WorkDialog({
   onFinalize,
   onCancel,
   onResolve,
+  onReclaim,
   onRefreshLicense,
   onClearLicense,
 }: {
@@ -43,6 +44,7 @@ export function WorkDialog({
   onFinalize: (license: License) => void;
   onCancel: (license: License) => void;
   onResolve: (license: License) => void;
+  onReclaim: (license: License) => void;
   onRefreshLicense: (id: string) => void;
   onClearLicense: () => void;
 }) {
@@ -88,7 +90,11 @@ export function WorkDialog({
     onRequest(work, amount, use.trim(), derivative.trim());
   };
 
-  const settled = license && (license.status.startsWith("FINAL_") || license.status === "CANCELLED");
+  const settled =
+    license &&
+    (license.status.startsWith("FINAL_") ||
+      license.status === "CANCELLED" ||
+      license.status === "APPEAL_LAPSED");
 
   return (
     <Modal open={!!work} onClose={onClose} wide title={work.title}>
@@ -162,6 +168,7 @@ export function WorkDialog({
                 onFinalize={onFinalize}
                 onCancel={onCancel}
                 onResolve={onResolve}
+                onReclaim={onReclaim}
                 onRefresh={onRefreshLicense}
               />
               {settled ? (

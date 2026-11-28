@@ -15,6 +15,7 @@ const STATUS_LABELS: Record<string, string> = {
   APPROVED: "Approved — appealable",
   REJECTED: "Refused — appealable",
   APPEALED: "On appeal",
+  APPEAL_LAPSED: "Appeal lapsed — refunded",
   FINAL_APPROVED: "Licensed",
   FINAL_REJECTED: "Refused",
 };
@@ -25,6 +26,7 @@ const STATUS_TONES: Record<string, string> = {
   APPROVED: "status-approved",
   REJECTED: "status-rejected",
   APPEALED: "status-appealed",
+  APPEAL_LAPSED: "status-muted",
   FINAL_APPROVED: "status-approved",
   FINAL_REJECTED: "status-rejected",
 };

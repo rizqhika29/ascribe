@@ -37,6 +37,7 @@ export function VerdictPanel({
   onFinalize,
   onCancel,
   onResolve,
+  onReclaim,
   onRefresh,
 }: {
   license: License;
@@ -49,6 +50,7 @@ export function VerdictPanel({
   onFinalize: (license: License) => void;
   onCancel: (license: License) => void;
   onResolve: (license: License) => void;
+  onReclaim: (license: License) => void;
   onRefresh: (id: string) => void;
 }) {
   const [appealOpen, setAppealOpen] = useState(false);
@@ -65,11 +67,24 @@ export function VerdictPanel({
   const isCreator = !!account && account.toLowerCase() === workCreator.toLowerCase();
   const canAppeal = isLicensee || isCreator;
   const appealed = license.status === "APPEALED";
+  const lapsed = license.status === "APPEAL_LAPSED";
+  const approved = license.decision === "approve";
+  const bannerTone = lapsed ? "is-lapsed" : approved ? "is-approve" : "is-reject";
+  const bannerSeal = lapsed ? "!" : approved ? "✓" : "×";
+  const bannerTitle = lapsed ? "Appeal lapsed" : approved ? "Use approved" : "Use refused";
+  const bannerBody = lapsed
+    ? "No license was settled. The first decision is shown for the record only."
+    : approved
+      ? "The declared use fits the published terms."
+      : "The declared use does not fit the published terms.";
+  const fallbackSecs = config ? toNumber(config.appeal_fallback_secs) : 604_800;
+  const fallbackRemaining = secondsUntil(toNumber(license.appeal_deadline) + fallbackSecs);
 
   const adjudicate = () => onAdjudicate(license);
   const finalize = () => onFinalize(license);
   const cancel = () => onCancel(license);
   const resolveAppeal = () => onResolve(license);
+  const reclaimAppeal = () => onReclaim(license);
 
   return (
     <div className="license-panel">
@@ -139,17 +154,19 @@ export function VerdictPanel({
         <p className="panel-note">Cancelled by the licensee. The escrow was credited back for withdrawal.</p>
       ) : null}
 
-      {decided || appealed || license.status.startsWith("FINAL_") ? (
+      {decided || appealed || lapsed || license.status.startsWith("FINAL_") ? (
         <div className="verdict">
-          <div className={"verdict-banner " + (license.decision === "approve" ? "is-approve" : "is-reject")}>
-            <span className="verdict-seal">{license.decision === "approve" ? "✓" : "×"}</span>
+          {lapsed ? (
+            <p className="panel-note">
+              The appeal lapsed because validators could not reach a new verdict before the recovery deadline.
+              No new merits decision was made; the license fee and appeal bond were credited back to their owners.
+            </p>
+          ) : null}
+          <div className={"verdict-banner " + bannerTone}>
+            <span className="verdict-seal">{bannerSeal}</span>
             <div>
-              <strong>{license.decision === "approve" ? "Use approved" : "Use refused"}</strong>
-              <span>
-                {license.decision === "approve"
-                  ? "The declared use fits the published terms."
-                  : "The declared use does not fit the published terms."}
-              </span>
+              <strong>{bannerTitle}</strong>
+              <span>{bannerBody}</span>
             </div>
           </div>
 
@@ -195,11 +212,29 @@ export function VerdictPanel({
             <div className="panel-actions">
               <p className="panel-note">
                 The appeal is bonded. A fresh validator read can overturn or confirm the first decision; the bond
-                goes to the winning side.
+                goes to the winning side. Resolution cannot start until the appeal window closes
+                {remaining > 0 ? ` (in ${countdown(remaining)})` : ""}.
               </p>
-              <button className="btn btn-primary" onClick={resolveAppeal} disabled={!!busy}>
+              <button className="btn btn-primary" onClick={resolveAppeal} disabled={!!busy || remaining > 0}>
                 {busy ? <Spinner size={14} /> : null} Resolve appeal
               </button>
+              {remaining <= 0 && fallbackRemaining > 0 ? (
+                <p className="panel-note">
+                  If the evidence source stays unavailable, a neutral refund opens in{" "}
+                  <strong>{countdown(fallbackRemaining)}</strong>.
+                </p>
+              ) : null}
+              {remaining <= 0 && fallbackRemaining <= 0 ? (
+                <div className="action-row">
+                  <button className="btn btn-outline" onClick={reclaimAppeal} disabled={!!busy}>
+                    {busy ? <Spinner size={14} /> : null} Recover lapsed appeal
+                  </button>
+                  <p className="panel-note">
+                    This returns the fee and bond without a new merits decision. Use it only after resolution keeps
+                    failing.
+                  </p>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
