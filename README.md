@@ -257,6 +257,33 @@ fees, deploy, extract the address, and write `frontend/.env.local`:
 | Bradbury testnet | 4221 | public testnet |
 | Localnet | — | `genlayer up` plus local validators |
 
+## Deploy on Vercel
+
+The repo ships a root `vercel.json`, so Vercel can build the frontend without changing the
+project root.
+
+1. Import the repository at [vercel.com/new](https://vercel.com/new).
+2. Leave **Root Directory** empty.
+3. Keep the **Vite** framework preset. Install, build, and output paths come from `vercel.json`.
+4. Deploy.
+
+Production defaults are committed in `frontend/.env.production`:
+
+```bash
+VITE_ASCRIBE_ADDRESS=0x427e39e1F9027BaF3202dd9CF65883111d53AdB9
+VITE_CHAIN=studionet
+```
+
+To point a preview or a different production deployment at another contract, set these in
+**Project Settings → Environment Variables**; Vercel values override the committed defaults.
+`frontend/.env.local` is for local development only and is never uploaded.
+
+```bash
+npm install -g vercel
+vercel          # preview
+vercel --prod   # production
+```
+
 ## Testing
 
 | Suite | What it proves | Result |
