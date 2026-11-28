@@ -260,13 +260,14 @@ fees, deploy, extract the address, and write `frontend/.env.local`:
 
 ## Deploy on Vercel
 
-The repo ships a root `vercel.json`, so Vercel can build the frontend without changing the
-project root.
+The frontend is a self-contained Vite app with its own `vercel.json`.
 
 1. Import the repository at [vercel.com/new](https://vercel.com/new).
-2. Leave **Root Directory** empty.
-3. Keep the **Vite** framework preset. Install, build, and output paths come from `vercel.json`.
-4. Deploy.
+2. Set **Root Directory** to `frontend`.
+3. Keep the **Vite** framework preset. Install, build, and output paths come from
+   `frontend/vercel.json`.
+4. Clear any project-level **Install Command** or **Build Command** overrides.
+5. Deploy.
 
 Production defaults are committed in `frontend/.env.production`:
 
