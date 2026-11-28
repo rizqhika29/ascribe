@@ -375,6 +375,31 @@ def test_lapsed_appeal_refunds_fee_and_bond(
         contract.reclaim_lapsed_appeal(license_id)
 
 
+def test_lapsed_appeal_returns_bond_to_creator_when_creator_appealed(
+    direct_vm, direct_deploy, direct_alice, direct_bob, direct_charlie
+):
+    contract, work_id = _deploy(direct_deploy, direct_vm, direct_alice)
+    license_id = _request(contract, direct_vm, direct_bob, work_id, 1_000)
+    _mock_evidence(direct_vm)
+    mock_llm_verdict(direct_vm)
+    direct_vm.sender = direct_charlie
+    contract.adjudicate(license_id)
+
+    direct_vm.sender = direct_alice
+    direct_vm.value = 200
+    contract.appeal(license_id, "The use exceeds the licensed scope", "")
+    direct_vm.value = 0
+
+    direct_vm.warp(_future(11))
+    contract.reclaim_lapsed_appeal(license_id)
+
+    assert contract.get_license(license_id)["status"] == "APPEAL_LAPSED"
+    assert contract.get_credit(to_hex(direct_bob)) == 1_000
+    assert contract.get_credit(to_hex(direct_alice)) == 200
+    assert contract.get_stats()["escrowed_wei"] == 0
+    assert contract.get_stats()["treasury_wei"] == 0
+
+
 def test_lapsed_appeal_waits_for_grace_period(
     direct_vm, direct_deploy, direct_alice, direct_bob, direct_charlie
 ):
