@@ -30,6 +30,10 @@ type Toast = { kind: "ok" | "error"; text: string };
 const CONTRACT_KEY = "ascribe.contract";
 const CHAIN_KEY = "ascribe.chain";
 const PAGE_LIMIT = 60n;
+// Latest hardened production deployment. Keep this in sync with
+// .env.production; the hardcoded fallback keeps the app usable when a host
+// forgets to inject VITE_ASCRIBE_ADDRESS.
+const PRODUCTION_CONTRACT = "0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E";
 // Before the snapshot release this was the only production address. If a
 // returning visitor still has it saved, fall through to the new build default
 // instead of silently reading the retired contract.
@@ -40,13 +44,17 @@ function storedChain(): ChainName {
   return chainNameFromEnv(stored ?? import.meta.env.VITE_CHAIN);
 }
 
-function storedAddress(): string | null {
+function defaultAddress(): string {
+  return import.meta.env.VITE_ASCRIBE_ADDRESS?.trim() || PRODUCTION_CONTRACT;
+}
+
+function storedAddress(): string {
   const stored = localStorage.getItem(CONTRACT_KEY);
   if (stored && stored.toLowerCase() === RETIRED_PRODUCTION) {
     localStorage.removeItem(CONTRACT_KEY);
-    return import.meta.env.VITE_ASCRIBE_ADDRESS || null;
+    return defaultAddress();
   }
-  return stored || import.meta.env.VITE_ASCRIBE_ADDRESS || null;
+  return stored || defaultAddress();
 }
 
 export default function App() {

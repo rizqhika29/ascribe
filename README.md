@@ -101,11 +101,16 @@ consensus-bound.
 | | |
 | --- | --- |
 | **Network** | GenLayer Studio, chain id `61999` |
-| **Contract** | [`0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E`](https://explorer-studio.genlayer.com/address/0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E) |
+| **Contract (latest production)** | [`0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E`](https://explorer-studio.genlayer.com/address/0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E) |
 | **Deploy tx** | `0xa72403badc229a92d2086fbb6f9d95d8e6f63d5642ad6ffc7615058c38992d1f` |
 | **Source SHA-256** | `e9ee0683d722f349162bad144d3db8e0afee0364bdda3ce2934fa3476f2aedf8` |
 | **Economics** | 250 bps platform · 100 bps review · 2000 bps appeal bond · 3-day window |
+| **Frontend default** | hardcoded fallback in `frontend/src/App.tsx`; also set in `frontend/.env.production` |
 | **Registry** | intentionally empty in production |
+
+The frontend uses this address even if a host forgets to inject
+`VITE_ASCRIBE_ADDRESS`. A Vercel dashboard variable still takes precedence, so remove any
+stale value there before redeploying.
 
 The production registry is left clean on purpose. Live verification ran against an isolated
 QA deployment of the **same source bytes**, so test fixtures never entered the production
