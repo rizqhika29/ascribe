@@ -15,6 +15,31 @@ export type Work = {
   created_at: Num;
   licenses_granted: Num;
   earnings_wei: Num;
+  version?: Num;
+};
+
+export type AppealEvidence = {
+  url: string;
+  note: string;
+  submitted_at: Num;
+};
+
+export type TermsSnapshot = {
+  title: string;
+  media_url: string;
+  description: string;
+  license_terms: string;
+  allowed_uses: string;
+  min_fee_wei: Num;
+  attribution_required: boolean;
+  derivatives_allowed: boolean;
+  work_version: Num;
+  config_version: Num;
+  platform_fee_bps: Num;
+  review_fee_bps: Num;
+  appeal_bond_bps: Num;
+  appeal_window_secs: Num;
+  fingerprint: string;
 };
 
 export type License = {
@@ -41,6 +66,12 @@ export type License = {
   appeal_evidence_url: string;
   appeal_bond_wei: Num;
   appeal_decision: string;
+  appeal_bond_bps?: Num;
+  appeal_window_secs?: Num;
+  creator?: string;
+  terms_snapshot?: TermsSnapshot;
+  creator_evidence?: AppealEvidence;
+  licensee_evidence?: AppealEvidence;
 };
 
 export type Stats = {
@@ -59,6 +90,7 @@ export type Config = {
   appeal_bond_bps: Num;
   appeal_window_secs: Num;
   appeal_fallback_secs: Num;
+  config_version?: Num;
 };
 
 export type Portfolio = {

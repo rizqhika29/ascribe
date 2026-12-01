@@ -30,6 +30,10 @@ type Toast = { kind: "ok" | "error"; text: string };
 const CONTRACT_KEY = "ascribe.contract";
 const CHAIN_KEY = "ascribe.chain";
 const PAGE_LIMIT = 60n;
+// Before the snapshot release this was the only production address. If a
+// returning visitor still has it saved, fall through to the new build default
+// instead of silently reading the retired contract.
+const RETIRED_PRODUCTION = "0x427e39e1f9027baf3202dd9cf65883111d53adb9";
 
 function storedChain(): ChainName {
   const stored = localStorage.getItem(CHAIN_KEY);
@@ -37,7 +41,12 @@ function storedChain(): ChainName {
 }
 
 function storedAddress(): string | null {
-  return localStorage.getItem(CONTRACT_KEY) || import.meta.env.VITE_ASCRIBE_ADDRESS || null;
+  const stored = localStorage.getItem(CONTRACT_KEY);
+  if (stored && stored.toLowerCase() === RETIRED_PRODUCTION) {
+    localStorage.removeItem(CONTRACT_KEY);
+    return import.meta.env.VITE_ASCRIBE_ADDRESS || null;
+  }
+  return stored || import.meta.env.VITE_ASCRIBE_ADDRESS || null;
 }
 
 export default function App() {
@@ -365,7 +374,12 @@ export default function App() {
   };
 
   const appeal = async (item: License, reason: string, evidence: string) => {
-    const bps = config ? Number(config.appeal_bond_bps) : 2000;
+    const bps =
+      item.appeal_bond_bps !== undefined
+        ? Number(item.appeal_bond_bps)
+        : config
+          ? Number(config.appeal_bond_bps)
+          : 2000;
     const bond = (toWei(item.fee_wei) * BigInt(bps)) / 10000n;
     await run("Posting appeal", async (client) => {
       await send(client, "Posting appeal", {
@@ -375,6 +389,18 @@ export default function App() {
       });
       await confirmLicenseStatus(item.license_id, ["APPEALED"]);
       setToast({ kind: "ok", text: "Appeal posted. Resolution opens when the appeal window closes." });
+    });
+  };
+
+  const submitEvidence = async (item: License, url: string, note: string) => {
+    await run("Submitting appeal evidence", async (client) => {
+      await send(client, "Submitting appeal evidence", {
+        functionName: "submit_appeal_evidence",
+        args: [item.license_id, url, note],
+      });
+      const next = await loadLicense(item.license_id);
+      if (next) setLicense(next);
+      setToast({ kind: "ok", text: "Evidence added to the open appeal. The other party can still respond." });
     });
   };
 
@@ -500,6 +526,7 @@ export default function App() {
         onCancel={cancelLicense}
         onResolve={resolveAppeal}
         onReclaim={reclaimAppeal}
+        onSubmitEvidence={submitEvidence}
         onRefreshLicense={(id) => {
           void loadLicense(id).then((next) => next && setLicense(next));
         }}

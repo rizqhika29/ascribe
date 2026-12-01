@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Config, License } from "../lib/types";
+import type { AppealEvidence, Config, License } from "../lib/types";
 import {
   countdown,
   formatBps,
@@ -26,6 +26,21 @@ function Bar({ label, value }: { label: string; value: number }) {
   );
 }
 
+function EvidenceRecord({ label, evidence }: { label: string; evidence?: AppealEvidence }) {
+  if (!evidence || (!evidence.url && !evidence.note)) return null;
+  return (
+    <div className="appeal-record">
+      <span className="mono-label">{label} evidence</span>
+      {evidence.note ? <p>{evidence.note}</p> : null}
+      {evidence.url ? (
+        <a className="inline-link" href={evidence.url} target="_blank" rel="noreferrer">
+          open evidence ↗
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
 export function VerdictPanel({
   license,
   config,
@@ -38,6 +53,7 @@ export function VerdictPanel({
   onCancel,
   onResolve,
   onReclaim,
+  onSubmitEvidence,
   onRefresh,
 }: {
   license: License;
@@ -51,24 +67,39 @@ export function VerdictPanel({
   onCancel: (license: License) => void;
   onResolve: (license: License) => void;
   onReclaim: (license: License) => void;
+  onSubmitEvidence: (license: License, url: string, note: string) => void;
   onRefresh: (id: string) => void;
 }) {
   const [appealOpen, setAppealOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [evidence, setEvidence] = useState("");
+  const [evidenceUrl, setEvidenceUrl] = useState("");
+  const [evidenceNote, setEvidenceNote] = useState("");
 
   const fee = toWei(license.fee_wei);
-  const bondBps = config ? toNumber(config.appeal_bond_bps) : 2000;
+  const bondBps =
+    license.appeal_bond_bps !== undefined
+      ? toNumber(license.appeal_bond_bps)
+      : config
+        ? toNumber(config.appeal_bond_bps)
+        : 2000;
   const bond = (fee * BigInt(bondBps)) / 10000n;
   const decided = license.status === "APPROVED" || license.status === "REJECTED";
   const remaining = secondsUntil(license.appeal_deadline);
   const canFinalize = decided && remaining <= 0;
   const isLicensee = !!account && account.toLowerCase() === license.licensee.toLowerCase();
-  const isCreator = !!account && account.toLowerCase() === workCreator.toLowerCase();
+  const creator = license.creator || workCreator;
+  const isCreator = !!account && account.toLowerCase() === creator.toLowerCase();
   const canAppeal = isLicensee || isCreator;
   const appealed = license.status === "APPEALED";
   const lapsed = license.status === "APPEAL_LAPSED";
   const approved = license.decision === "approve";
+  const hasPartyEvidence = !!(
+    license.creator_evidence?.url ||
+    license.creator_evidence?.note ||
+    license.licensee_evidence?.url ||
+    license.licensee_evidence?.note
+  );
   const bannerTone = lapsed ? "is-lapsed" : approved ? "is-approve" : "is-reject";
   const bannerSeal = lapsed ? "!" : approved ? "✓" : "×";
   const bannerTitle = lapsed ? "Appeal lapsed" : approved ? "Use approved" : "Use refused";
@@ -197,7 +228,7 @@ export function VerdictPanel({
             <div className="appeal-record">
               <span className="mono-label">appeal by {shortAddress(license.appeal_by, 4)}</span>
               <p>{license.appeal_reason}</p>
-              {license.appeal_evidence_url ? (
+              {!hasPartyEvidence && license.appeal_evidence_url ? (
                 <a className="inline-link" href={license.appeal_evidence_url} target="_blank" rel="noreferrer">
                   appeal evidence ↗
                 </a>
@@ -208,16 +239,56 @@ export function VerdictPanel({
             </div>
           ) : null}
 
+          <EvidenceRecord label="creator" evidence={license.creator_evidence} />
+          <EvidenceRecord label="licensee" evidence={license.licensee_evidence} />
+
           {appealed ? (
             <div className="panel-actions">
               <p className="panel-note">
                 The appeal is bonded. A fresh validator read can overturn or confirm the first decision; the bond
-                goes to the winning side. Resolution cannot start until the appeal window closes
+                goes to the winning side. Resolution cannot start until the original window closes and the
+                responder has had a full day after the appeal
                 {remaining > 0 ? ` (in ${countdown(remaining)})` : ""}.
               </p>
               <button className="btn btn-primary" onClick={resolveAppeal} disabled={!!busy || remaining > 0}>
                 {busy ? <Spinner size={14} /> : null} Resolve appeal
               </button>
+              {canAppeal ? (
+                <div className="appeal-form">
+                  <p className="panel-note">
+                    Both parties can add or replace their evidence until the appeal is resolved. The next read uses
+                    the latest submission from each side, alongside the frozen request terms.
+                  </p>
+                  <label className="field">
+                    <span className="field-label">Evidence URL (optional)</span>
+                    <input
+                      value={evidenceUrl}
+                      onChange={(event) => setEvidenceUrl(event.target.value)}
+                      placeholder="https://…"
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Evidence note (optional)</span>
+                    <textarea
+                      rows={3}
+                      value={evidenceNote}
+                      onChange={(event) => setEvidenceNote(event.target.value)}
+                      placeholder="Point the validators at the relevant part of the record."
+                    />
+                  </label>
+                  <button
+                    className="btn btn-outline"
+                    disabled={!!busy || (!evidenceUrl.trim() && !evidenceNote.trim())}
+                    onClick={() => {
+                      onSubmitEvidence(license, evidenceUrl.trim(), evidenceNote.trim());
+                      setEvidenceUrl("");
+                      setEvidenceNote("");
+                    }}
+                  >
+                    {busy ? <Spinner size={14} /> : null} Submit appeal evidence
+                  </button>
+                </div>
+              ) : null}
               {remaining <= 0 && fallbackRemaining > 0 ? (
                 <p className="panel-note">
                   If the evidence source stays unavailable, a neutral refund opens in{" "}

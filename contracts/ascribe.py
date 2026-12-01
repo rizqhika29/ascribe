@@ -42,6 +42,10 @@ MAX_IMAGE_BYTES = 4_000_000
 # fallback returns the fee and bond to their owners instead of leaving funds
 # permanently escrowed when both model reads keep failing.
 APPEAL_FALLBACK_SECS = 604_800
+# A last-minute appeal must still leave the other party a real chance to answer.
+# Resolution cannot start until this much time has passed since the appeal was
+# filed, even if the original appeal window closes sooner.
+APPEAL_RESPONSE_SECS = 86_400
 
 VERDICT_RUBRIC = """You are Ascribe, an independent licensing adjudicator for creative work.
 
@@ -101,6 +105,7 @@ class Work:
     created_at: u256
     licenses_granted: u32
     earnings: u256
+    version: u32
 
 
 @gl.storage.allow
@@ -129,6 +134,47 @@ class License:
     appeal_evidence_url: str
     appeal_bond: u256
     appeal_decision: str
+
+    # Immutable request snapshot. These values are written once at request
+    # time and are the only terms/config used by adjudication, appeal and
+    # settlement. Later work edits or owner configuration cannot reach them.
+    creator: Address
+    work_title: str
+    work_media_url: str
+    work_description: str
+    work_license_terms: str
+    work_allowed_uses: str
+    work_min_fee: u256
+    work_attribution_required: bool
+    work_derivatives_allowed: bool
+    work_version: u32
+    config_version: u32
+    platform_fee_bps: u32
+    review_fee_bps: u32
+    appeal_bond_bps: u32
+    appeal_window_secs: u256
+    snapshot_fingerprint: str
+
+    # One evidence slot per party. Either party may replace its own slot while
+    # the appeal is open; the resolver reads both slots.
+    creator_evidence_url: str
+    creator_evidence_note: str
+    creator_evidence_at: u256
+    licensee_evidence_url: str
+    licensee_evidence_note: str
+    licensee_evidence_at: u256
+
+
+def _fingerprint(parts: list[str]) -> str:
+    """Deterministic FNV-1a digest used as the request snapshot commitment."""
+    value = 0xCBF29CE484222325
+    for part in parts:
+        for char in part:
+            value ^= ord(char)
+            value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+        value ^= 0x1F
+        value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return hex(value)
 
 
 def _now() -> u256:
@@ -303,6 +349,7 @@ class Ascribe(gl.contract.Contract):
     review_fee_bps: u32
     appeal_bond_bps: u32
     appeal_window_secs: u256
+    config_version: u32
 
     work_count: u256
     license_count: u256
@@ -321,6 +368,7 @@ class Ascribe(gl.contract.Contract):
         self.review_fee_bps = u32(100)
         self.appeal_bond_bps = u32(2_000)
         self.appeal_window_secs = u256(259_200)
+        self.config_version = u32(0)
         self.work_count = u256(0)
         self.license_count = u256(0)
         self.escrowed = u256(0)
@@ -350,6 +398,7 @@ class Ascribe(gl.contract.Contract):
         self.review_fee_bps = review_fee_bps
         self.appeal_bond_bps = appeal_bond_bps
         self.appeal_window_secs = appeal_window_secs
+        self.config_version = self.config_version + u32(1)
 
     # ------------------------------------------------------------------ works
 
@@ -397,6 +446,7 @@ class Ascribe(gl.contract.Contract):
             created_at=_now(),
             licenses_granted=u32(0),
             earnings=u256(0),
+            version=u32(1),
         )
         self.work_ids.append(work_id)
         return work_id
@@ -431,6 +481,7 @@ class Ascribe(gl.contract.Contract):
         work.min_fee = min_fee
         work.attribution_required = attribution_required
         work.derivatives_allowed = derivatives_allowed
+        work.version = u32(int(work.version) + 1)
 
     @gl.public.write
     def set_work_active(self, work_id: str, active: bool) -> None:
@@ -460,6 +511,31 @@ class Ascribe(gl.contract.Contract):
 
         self.license_count = self.license_count + u256(1)
         license_id = "lic_" + str(int(self.license_count))
+        snapshot = _fingerprint(
+            [
+                license_id,
+                work_id,
+                gl.message.sender_address.as_hex,
+                clean_use,
+                clean_derivative,
+                str(int(fee)),
+                work.creator.as_hex,
+                str(int(work.version)),
+                str(int(self.config_version)),
+                work.title,
+                work.media_url,
+                work.description,
+                work.license_terms,
+                work.allowed_uses,
+                str(int(work.min_fee)),
+                "1" if work.attribution_required else "0",
+                "1" if work.derivatives_allowed else "0",
+                str(int(self.platform_fee_bps)),
+                str(int(self.review_fee_bps)),
+                str(int(self.appeal_bond_bps)),
+                str(int(self.appeal_window_secs)),
+            ]
+        )
         self.licenses[license_id] = License(
             license_id=license_id,
             work_id=work_id,
@@ -484,6 +560,28 @@ class Ascribe(gl.contract.Contract):
             appeal_evidence_url="",
             appeal_bond=u256(0),
             appeal_decision="",
+            creator=work.creator,
+            work_title=work.title,
+            work_media_url=work.media_url,
+            work_description=work.description,
+            work_license_terms=work.license_terms,
+            work_allowed_uses=work.allowed_uses,
+            work_min_fee=work.min_fee,
+            work_attribution_required=work.attribution_required,
+            work_derivatives_allowed=work.derivatives_allowed,
+            work_version=work.version,
+            config_version=self.config_version,
+            platform_fee_bps=self.platform_fee_bps,
+            review_fee_bps=self.review_fee_bps,
+            appeal_bond_bps=self.appeal_bond_bps,
+            appeal_window_secs=self.appeal_window_secs,
+            snapshot_fingerprint=snapshot,
+            creator_evidence_url="",
+            creator_evidence_note="",
+            creator_evidence_at=u256(0),
+            licensee_evidence_url="",
+            licensee_evidence_note="",
+            licensee_evidence_at=u256(0),
         )
         self.license_ids.append(license_id)
         self.escrowed = self.escrowed + fee
@@ -505,9 +603,8 @@ class Ascribe(gl.contract.Contract):
         lic = self._license(license_id)
         if lic.status != STATUS_PENDING:
             raise gl.vm.UserError(f"{ERROR_EXPECTED} Request is not pending")
-        work = self._work(lic.work_id)
 
-        verdict = self._judge(work, lic, False)
+        verdict = self._judge(lic, False)
         now = _now()
         lic.decision = verdict["decision"]
         lic.within_scope = verdict["within_scope"]
@@ -517,7 +614,7 @@ class Ascribe(gl.contract.Contract):
         lic.reasoning = verdict["reasoning"]
         lic.required_fixes = verdict["required_fixes"]
         lic.decided_at = now
-        lic.appeal_deadline = now + self.appeal_window_secs
+        lic.appeal_deadline = now + lic.appeal_window_secs
         if verdict["decision"] == DECISION_APPROVE:
             lic.status = STATUS_APPROVED
         else:
@@ -530,8 +627,7 @@ class Ascribe(gl.contract.Contract):
             raise gl.vm.UserError(f"{ERROR_EXPECTED} Request is not awaiting finalization")
         if _now() < lic.appeal_deadline:
             raise gl.vm.UserError(f"{ERROR_EXPECTED} Appeal window is still open")
-        work = self._work(lic.work_id)
-        self._settle(work, lic, lic.decision, False, False)
+        self._settle(lic, lic.decision, False, False)
 
     @gl.public.write.payable
     def appeal(self, license_id: str, reason: str, evidence_url: str) -> None:
@@ -540,26 +636,67 @@ class Ascribe(gl.contract.Contract):
             raise gl.vm.UserError(f"{ERROR_EXPECTED} Request is not appealable")
         if _now() >= lic.appeal_deadline:
             raise gl.vm.UserError(f"{ERROR_EXPECTED} Appeal window has closed")
-        work = self._work(lic.work_id)
         sender = gl.message.sender_address
-        if sender != lic.licensee and sender != work.creator:
+        if sender != lic.licensee and sender != lic.creator:
             raise gl.vm.UserError(f"{ERROR_EXPECTED} Only the parties can appeal")
         clean_reason = _trim(reason, 600)
         if len(clean_reason) == 0:
             raise gl.vm.UserError(f"{ERROR_EXPECTED} Appeal reason is required")
         clean_evidence = _require_url(evidence_url, "evidence_url")
-        bond = (lic.fee * u256(self.appeal_bond_bps)) // BPS
+        bond = (lic.fee * u256(lic.appeal_bond_bps)) // BPS
         if gl.message.value != bond:
             raise gl.vm.UserError(
                 f"{ERROR_EXPECTED} Appeal bond must be exactly {int(bond)} wei"
             )
+        now = _now()
+        # The appeal may be filed near the end of the original window. Extend
+        # only the resolution gate, so the responding party still has a full
+        # response window after the appeal becomes visible.
+        response_deadline = now + u256(APPEAL_RESPONSE_SECS)
+        if response_deadline > lic.appeal_deadline:
+            lic.appeal_deadline = response_deadline
         lic.status = STATUS_APPEALED
         lic.appeal_by = sender
-        lic.appeal_by_creator = sender == work.creator
+        lic.appeal_by_creator = sender == lic.creator
         lic.appeal_reason = clean_reason
         lic.appeal_evidence_url = clean_evidence
         lic.appeal_bond = bond
+        if lic.appeal_by_creator:
+            lic.creator_evidence_url = clean_evidence
+            lic.creator_evidence_note = ""
+            lic.creator_evidence_at = now if len(clean_evidence) > 0 else u256(0)
+        else:
+            lic.licensee_evidence_url = clean_evidence
+            lic.licensee_evidence_note = ""
+            lic.licensee_evidence_at = now if len(clean_evidence) > 0 else u256(0)
         self.escrowed = self.escrowed + bond
+
+    @gl.public.write
+    def submit_appeal_evidence(
+        self, license_id: str, evidence_url: str, note: str
+    ) -> None:
+        """Let either party add or replace its evidence while an appeal is open."""
+        lic = self._license(license_id)
+        if lic.status != STATUS_APPEALED:
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Request has no open appeal")
+        sender = gl.message.sender_address
+        if sender != lic.licensee and sender != lic.creator:
+            raise gl.vm.UserError(
+                f"{ERROR_EXPECTED} Only the parties can submit appeal evidence"
+            )
+        clean_url = _require_url(evidence_url, "evidence_url")
+        clean_note = _trim(note, 600)
+        if len(clean_url) == 0 and len(clean_note) == 0:
+            raise gl.vm.UserError(f"{ERROR_EXPECTED} Evidence URL or note is required")
+        now = _now()
+        if sender == lic.creator:
+            lic.creator_evidence_url = clean_url
+            lic.creator_evidence_note = clean_note
+            lic.creator_evidence_at = now
+        else:
+            lic.licensee_evidence_url = clean_url
+            lic.licensee_evidence_note = clean_note
+            lic.licensee_evidence_at = now
 
     @gl.public.write
     def resolve_appeal(self, license_id: str) -> None:
@@ -570,8 +707,7 @@ class Ascribe(gl.contract.Contract):
             raise gl.vm.UserError(
                 f"{ERROR_EXPECTED} Appeal window must close before resolution"
             )
-        work = self._work(lic.work_id)
-        verdict = self._judge(work, lic, True)
+        verdict = self._judge(lic, True)
         overturned = verdict["decision"] != lic.decision
         lic.appeal_decision = verdict["decision"]
         lic.decision = verdict["decision"]
@@ -581,7 +717,7 @@ class Ascribe(gl.contract.Contract):
         lic.compliance_bps = u32(verdict["compliance_bps"])
         lic.reasoning = verdict["reasoning"]
         lic.required_fixes = verdict["required_fixes"]
-        self._settle(work, lic, verdict["decision"], True, overturned)
+        self._settle(lic, verdict["decision"], True, overturned)
 
     @gl.public.write
     def reclaim_lapsed_appeal(self, license_id: str) -> None:
@@ -640,6 +776,7 @@ class Ascribe(gl.contract.Contract):
             "appeal_bond_bps": int(self.appeal_bond_bps),
             "appeal_window_secs": int(self.appeal_window_secs),
             "appeal_fallback_secs": APPEAL_FALLBACK_SECS,
+            "config_version": int(self.config_version),
         }
 
     @gl.public.view
@@ -708,8 +845,7 @@ class Ascribe(gl.contract.Contract):
         index = len(self.license_ids) - 1
         while index >= 0 and len(my_licenses) < 50:
             lic = self.licenses[self.license_ids[index]]
-            work = self.works[lic.work_id]
-            if lic.licensee == addr or work.creator == addr:
+            if lic.licensee == addr or lic.creator == addr:
                 my_licenses.append(self._license_dict(lic))
             index = index - 1
 
@@ -743,7 +879,6 @@ class Ascribe(gl.contract.Contract):
 
     def _settle(
         self,
-        work: Work,
         lic: License,
         decision: str,
         via_appeal: bool,
@@ -756,16 +891,17 @@ class Ascribe(gl.contract.Contract):
         ):
             raise gl.vm.UserError(f"{ERROR_EXPECTED} Request is already settled")
         fee = lic.fee
+        work = self._work(lic.work_id)
         if decision == DECISION_APPROVE:
-            platform_cut = (fee * u256(self.platform_fee_bps)) // BPS
+            platform_cut = (fee * u256(lic.platform_fee_bps)) // BPS
             creator_cut = fee - platform_cut
-            self._credit(work.creator, creator_cut)
+            self._credit(lic.creator, creator_cut)
             self.treasury = self.treasury + platform_cut
             work.earnings = work.earnings + creator_cut
             work.licenses_granted = u32(int(work.licenses_granted) + 1)
             lic.status = STATUS_FINAL_APPROVED
         else:
-            review_cut = (fee * u256(self.review_fee_bps)) // BPS
+            review_cut = (fee * u256(lic.review_fee_bps)) // BPS
             refund = fee - review_cut
             self._credit(lic.licensee, refund)
             self.treasury = self.treasury + review_cut
@@ -781,20 +917,22 @@ class Ascribe(gl.contract.Contract):
                 if lic.appeal_by_creator:
                     self._credit(lic.licensee, bond)
                 else:
-                    self._credit(work.creator, bond)
+                    self._credit(lic.creator, bond)
 
         self.escrowed = self.escrowed - total
         lic.appeal_deadline = u256(0)
 
-    def _judge(self, work: Work, lic: License, is_appeal: bool) -> dict:
-        title = work.title
-        media_url = work.media_url
-        description = work.description
-        terms = work.license_terms
-        allowed = work.allowed_uses
-        min_fee = int(work.min_fee)
-        attribution_required = work.attribution_required
-        derivatives_allowed = work.derivatives_allowed
+    def _judge(self, lic: License, is_appeal: bool) -> dict:
+        # Every input below is the request's immutable snapshot, never the
+        # current Work row or the current owner configuration.
+        title = lic.work_title
+        media_url = lic.work_media_url
+        description = lic.work_description
+        terms = lic.work_license_terms
+        allowed = lic.work_allowed_uses
+        min_fee = int(lic.work_min_fee)
+        attribution_required = lic.work_attribution_required
+        derivatives_allowed = lic.work_derivatives_allowed
         use_summary = lic.use_summary
         derivative_url = lic.derivative_url
         first_decision = lic.decision
@@ -803,10 +941,32 @@ class Ascribe(gl.contract.Contract):
         # by validator consensus; using it here would let an unvalidated claim
         # steer the appeal. It remains stored for display and audit only.
         appeal_reason = lic.appeal_reason if is_appeal else ""
-        appeal_evidence = lic.appeal_evidence_url if is_appeal else ""
+        appeal_urls = []
+        appeal_labels = []
+        if is_appeal:
+            if len(lic.creator_evidence_url) > 0:
+                appeal_urls.append(lic.creator_evidence_url)
+                appeal_labels.append("CREATOR")
+            if len(lic.licensee_evidence_url) > 0:
+                appeal_urls.append(lic.licensee_evidence_url)
+                appeal_labels.append("LICENSEE")
+            # Compatibility with an appeal stored before the per-party slots.
+            if len(appeal_urls) == 0 and len(lic.appeal_evidence_url) > 0:
+                appeal_urls.append(lic.appeal_evidence_url)
+                appeal_labels.append("APPELLANT")
+
         work_is_image = _looks_like_image(media_url)
         derivative_is_image = _looks_like_image(derivative_url)
-        evidence_is_image = _looks_like_image(appeal_evidence)
+        has_derivative = len(derivative_url) > 0
+
+        image_order = []
+        if work_is_image:
+            image_order.append("work")
+        if has_derivative and derivative_is_image:
+            image_order.append("derivative")
+        for index in range(len(appeal_urls)):
+            if _looks_like_image(appeal_urls[index]):
+                image_order.append(appeal_labels[index].lower() + " appeal")
 
         prompt = (
             "ASCRIBE LICENSE REVIEW\n\n"
@@ -828,10 +988,15 @@ class Ascribe(gl.contract.Contract):
                 + "\n--- APPEAL ---\n"
                 + "First decision: " + first_decision + "\n"
                 + "Appeal grounds: " + appeal_reason + "\n"
-                + "Re-judge independently. New evidence may overturn the first decision.\n"
+                + "Re-judge independently. Evidence from both parties may overturn "
+                + "or confirm the first decision.\n"
             )
-
-        has_derivative = len(derivative_url) > 0
+            if len(lic.creator_evidence_note) > 0:
+                prompt = prompt + "Creator evidence note: " + lic.creator_evidence_note + "\n"
+            if len(lic.licensee_evidence_note) > 0:
+                prompt = prompt + "Licensee evidence note: " + lic.licensee_evidence_note + "\n"
+            if len(image_order) > 0:
+                prompt = prompt + "Image evidence order: " + ", ".join(image_order) + "\n"
 
         def leader_fn() -> dict:
             def fetch_image(url: str) -> bytes:
@@ -869,17 +1034,25 @@ class Ascribe(gl.contract.Contract):
                     images.append(fetch_image(derivative_url))
                 else:
                     evidence.append("DERIVATIVE CONTENT:\n" + fetch_text(derivative_url))
-            if len(appeal_evidence) > 0:
-                if evidence_is_image and len(images) < 2:
-                    images.append(fetch_image(appeal_evidence))
-                elif not evidence_is_image:
-                    evidence.append("APPEAL EVIDENCE:\n" + fetch_text(appeal_evidence))
+            for index in range(len(appeal_urls)):
+                evidence_url = appeal_urls[index]
+                label = appeal_labels[index]
+                if _looks_like_image(evidence_url):
+                    if len(images) < 4:
+                        images.append(fetch_image(evidence_url))
+                    else:
+                        evidence.append(
+                            label + " APPEAL EVIDENCE URL (image budget reached): "
+                            + evidence_url
+                        )
+                else:
+                    evidence.append(label + " APPEAL EVIDENCE:\n" + fetch_text(evidence_url))
 
             body = ""
             for part in evidence:
                 body = body + "\n\n" + part
-            if len(body) > MAX_TEXT * 2:
-                body = body[: MAX_TEXT * 2]
+            if len(body) > MAX_TEXT * 4:
+                body = body[: MAX_TEXT * 4]
 
             raw = gl.nondet.exec_prompt(
                 prompt + "\n--- RETRIEVED EVIDENCE ---" + body,
@@ -934,6 +1107,7 @@ class Ascribe(gl.contract.Contract):
             "created_at": int(work.created_at),
             "licenses_granted": int(work.licenses_granted),
             "earnings_wei": int(work.earnings),
+            "version": int(work.version),
         }
 
     def _license_dict(self, lic: License) -> dict:
@@ -961,4 +1135,34 @@ class Ascribe(gl.contract.Contract):
             "appeal_evidence_url": lic.appeal_evidence_url,
             "appeal_bond_wei": int(lic.appeal_bond),
             "appeal_decision": lic.appeal_decision,
+            "appeal_bond_bps": int(lic.appeal_bond_bps),
+            "appeal_window_secs": int(lic.appeal_window_secs),
+            "creator": lic.creator.as_hex,
+            "terms_snapshot": {
+                "title": lic.work_title,
+                "media_url": lic.work_media_url,
+                "description": lic.work_description,
+                "license_terms": lic.work_license_terms,
+                "allowed_uses": lic.work_allowed_uses,
+                "min_fee_wei": int(lic.work_min_fee),
+                "attribution_required": lic.work_attribution_required,
+                "derivatives_allowed": lic.work_derivatives_allowed,
+                "work_version": int(lic.work_version),
+                "config_version": int(lic.config_version),
+                "platform_fee_bps": int(lic.platform_fee_bps),
+                "review_fee_bps": int(lic.review_fee_bps),
+                "appeal_bond_bps": int(lic.appeal_bond_bps),
+                "appeal_window_secs": int(lic.appeal_window_secs),
+                "fingerprint": lic.snapshot_fingerprint,
+            },
+            "creator_evidence": {
+                "url": lic.creator_evidence_url,
+                "note": lic.creator_evidence_note,
+                "submitted_at": int(lic.creator_evidence_at),
+            },
+            "licensee_evidence": {
+                "url": lic.licensee_evidence_url,
+                "note": lic.licensee_evidence_note,
+                "submitted_at": int(lic.licensee_evidence_at),
+            },
         }

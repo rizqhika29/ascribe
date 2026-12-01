@@ -16,8 +16,8 @@ Non-goals: proving authorship, hosting media, handling video/audio directly, or 
 
 | Actor | Capabilities |
 | --- | --- |
-| **Creator** | Register/update a work, pause it, request licenses, appeal, withdraw credit. |
-| **Licensee** | Request a license with escrow, cancel before adjudication, appeal, withdraw credit. |
+| **Creator** | Register/update a work, pause it, request licenses, appeal, add appeal evidence, withdraw credit. |
+| **Licensee** | Request a license with escrow, cancel before adjudication, appeal, add appeal evidence, withdraw credit. |
 | **Anyone** | Trigger `adjudicate`, `finalize`, `resolve_appeal` after its window, and `reclaim_lapsed_appeal` after the grace period; read every record. |
 | **Owner** | Tune economics within hard caps, withdraw protocol fees. Cannot move escrow or edit works. |
 
@@ -36,7 +36,7 @@ request_license (fee escrowed)
 
 - `PENDING` — fee held in escrow; no decision yet.
 - `APPROVED` / `REJECTED` — decision recorded, appeal window open, money still in escrow.
-- `APPEALED` — a party posted the exact bond and new evidence. `resolve_appeal` is blocked until the original appeal window closes, so an early appeal cannot foreclose the other party's window.
+- `APPEALED` — a party posted the exact bond from the request snapshot. Both parties may add or replace their own evidence. `resolve_appeal` is blocked until the original appeal window closes **and** at least 24 hours after the appeal was filed, so neither an early nor a last-minute appeal can foreclose the responder's chance to answer.
 - `FINAL_*` — settled; credit is withdrawable.
 - `APPEAL_LAPSED` — no new verdict was reachable before the recovery deadline; fee and bond were returned without a merits decision.
 - `CANCELLED` — licensee withdrew before adjudication; full fee credited back.
@@ -46,10 +46,10 @@ Only one decision path is possible from each state, and every transition is guar
 ## 4. Data model
 
 `Work`
-: `work_id`, `creator`, `title`, `media_url`, `description`, `license_terms`, `allowed_uses`, `min_fee`, `attribution_required`, `derivatives_allowed`, `active`, `created_at`, `licenses_granted`, `earnings`.
+: `work_id`, `creator`, `title`, `media_url`, `description`, `license_terms`, `allowed_uses`, `min_fee`, `attribution_required`, `derivatives_allowed`, `active`, `created_at`, `licenses_granted`, `earnings`, and `version` (incremented on every terms edit).
 
 `License`
-: `license_id`, `work_id`, `licensee`, `use_summary`, `derivative_url`, `fee`, `status`, `decision`, `similarity_bps`, `compliance_bps`, `within_scope`, `attribution_ok`, `reasoning`, `required_fixes`, timestamps, and the full appeal record (`appeal_by`, `appeal_by_creator`, `appeal_reason`, `appeal_evidence_url`, `appeal_bond`, `appeal_decision`).
+: `license_id`, `work_id`, `licensee`, request inputs (`use_summary`, `derivative_url`, `fee`), status, verdict fields, timestamps, and the full appeal record. It also stores the immutable request snapshot: `creator`, `work_*` terms/restrictions, `work_version`, `config_version`, `platform_fee_bps`, `review_fee_bps`, `appeal_bond_bps`, `appeal_window_secs`, `snapshot_fingerprint`, plus `creator_evidence_*` and `licensee_evidence_*` slots.
 
 Storage uses `@gl.storage.allow` dataclasses, `TreeMap` for id lookups, and `DynArray` for insertion order. Global counters drive ids (`work_N`, `lic_N`). Escrow is tracked in a single `escrowed` accumulator that must always cover outstanding fees and bonds.
 
@@ -61,9 +61,9 @@ The nondeterministic block is confined to `_judge`'s nested `leader_fn`, which k
 adjudicate / resolve_appeal
         │
         ▼
-   _judge(work, license, is_appeal)
+   _judge(license, is_appeal)
         │
-        ├── deterministic: build prompt from stored fields
+        ├── deterministic: build prompt from the request snapshot
         │
         └── gl.vm.run_nondet(leader_fn, validator_fn)
                 │
@@ -82,7 +82,7 @@ adjudicate / resolve_appeal
 
 **Why normalize twice:** the leader applies the policy before returning; the validator re-runs the same policy and compares the normalized result. The model's raw `decision` field is ignored entirely.
 
-The validator binds the decision, scope, and attribution exactly, and the scores within 1,500 bps. The free-text `reasoning` and `required_fixes` are audit/display fields, not consensus-bound. For that reason the appeal prompt includes the first **decision** (which is bound) but never the first reasoning: unvalidated text must not steer a later, financially consequential read. Each validator independently fetches the committed URLs; URLs are not handed to the model as unverified claims.
+The validator binds the decision, scope, and attribution exactly, and the scores within 1,500 bps. The free-text `reasoning` and `required_fixes` are audit/display fields, not consensus-bound. For that reason the appeal prompt includes the first **decision** (which is bound) but never the first reasoning: unvalidated text must not steer a later, financially consequential read. Each validator independently fetches the committed URLs; URLs are not handed to the model as unverified claims. On appeal, the prompt includes both parties' URLs and notes; a note-only submission is valid. The image budget is four: work, derivative, creator evidence, licensee evidence. Filing an appeal extends only the resolution gate to `max(original deadline, appeal time + 24 hours)`; the filing window itself still closes at the original deadline.
 
 ## 6. Deterministic policy
 
@@ -114,7 +114,7 @@ Escrow enters only through `request_license` (fee) and `appeal` (bond). It leave
 | Appeal lapsed | — | +fee | — | bond to appellant; fee + bond removed |
 | Final settlement | as verdict | as verdict | fee cut | fee + bond removed |
 
-Cuts use basis points over `BPS = 10_000`. `platform_fee_bps`, `review_fee_bps`, `appeal_bond_bps`, and `appeal_window_secs` are owner-configurable within caps enforced in `configure`: platform ≤ 1,500, review ≤ 1,000, bond ≤ 5,000, window ≥ 3,600 seconds.
+Cuts use basis points over `BPS = 10_000`. `platform_fee_bps`, `review_fee_bps`, `appeal_bond_bps`, and `appeal_window_secs` are owner-configurable within caps enforced in `configure`: platform ≤ 1,500, review ≤ 1,000, bond ≤ 5,000, window ≥ 3,600 seconds. A request snapshots all four at funding time; `configure` therefore changes only future requests, never the ruling, bond, window, or settlement of an existing one. The 24-hour response period is a code constant, not an owner setting.
 
 Payouts are **pull payments**: `_credit` increments `credits[address]`; `withdraw` zeroes the balance before emitting the transfer. This avoids reentrancy and lets a hostile recipient fail without blocking settlement.
 
@@ -122,9 +122,10 @@ Payouts are **pull payments**: `_credit` increments `credits[address]`; `withdra
 
 - `register_work` / `update_work` / `set_work_active` — creator only.
 - `cancel_license` — licensee only, `PENDING` only.
-- `appeal` — licensee or work creator only, inside the window, exact bond.
+- `appeal` — licensee or the request's snapshotted creator only, inside the window, exact snapshot bond.
+- `submit_appeal_evidence` — either party only, `APPEALED` only, URL and/or note required.
 - `configure` / `withdraw_treasury` — owner only.
-- `adjudicate`, `finalize`, `resolve_appeal` after the appeal window, `reclaim_lapsed_appeal` after the grace period, and `withdraw` — permissionless (with state guards).
+- `adjudicate`, `finalize`, `resolve_appeal` after the appeal window plus the response day, `reclaim_lapsed_appeal` after the grace period, and `withdraw` — permissionless (with state guards).
 
 The owner cannot edit works, cancel licenses, move escrow, or force a verdict.
 
@@ -154,6 +155,10 @@ Direct-mode tests (`genlayer-test`) run the contract in a deterministic VM with 
 - attribution rejection;
 - early finalize;
 - appeal overturn, failed appeal, exact bond, party restriction;
+- immutable request snapshot against later work/config edits;
+- snapshot bond, window and platform/review settlement;
+- two-party evidence submission and both slots in the appeal prompt;
+- a last-minute appeal still leaves a 24-hour responder window and blocks early resolution;
 - appeal resolution gate and lapsed-appeal refund;
 - appeal prompt excludes leader-produced reasoning;
 - validator disagreement;

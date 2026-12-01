@@ -28,6 +28,7 @@ export function WorkDialog({
   onCancel,
   onResolve,
   onReclaim,
+  onSubmitEvidence,
   onRefreshLicense,
   onClearLicense,
 }: {
@@ -45,6 +46,7 @@ export function WorkDialog({
   onCancel: (license: License) => void;
   onResolve: (license: License) => void;
   onReclaim: (license: License) => void;
+  onSubmitEvidence: (license: License, url: string, note: string) => void;
   onRefreshLicense: (id: string) => void;
   onClearLicense: () => void;
 }) {
@@ -169,6 +171,7 @@ export function WorkDialog({
                 onCancel={onCancel}
                 onResolve={onResolve}
                 onReclaim={onReclaim}
+                onSubmitEvidence={onSubmitEvidence}
                 onRefresh={onRefreshLicense}
               />
               {settled ? (

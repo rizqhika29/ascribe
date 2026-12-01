@@ -1,10 +1,51 @@
 # Live StudioNet verification
 
-This is the receipt for Ascribe's end-to-end run against GenLayer Studio, not a local simulation.
-The same contract source used for the production deployment was deployed to an isolated QA address so
-the production registry was not polluted with test fixtures.
+## Hardened deployment (current)
 
-## Deployment under test
+This is the receipt for the request-snapshot and two-party-evidence build. The same source
+bytes were deployed to an isolated QA address and to a fresh production address; the production
+registry is still empty.
+
+| Item | Value |
+| --- | --- |
+| QA contract | `0x638e2eB2d86878249c6935F6719Ca22a73B2B029` |
+| QA deploy tx | `0xc59edd65d36f82543fc6b7a85d87756fe0c3d089dd82173416b7cb2d3eecf5d3` |
+| Production contract | `0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E` |
+| Production deploy tx | `0xa72403badc229a92d2086fbb6f9d95d8e6f63d5642ad6ffc7615058c38992d1f` |
+| Network | GenLayer Studio, chain id 61999 |
+| Contract source SHA-256 | `E9EE0683D722F349162BAD144D3DB8E0AFEE0364BDDA3CE2934FA3476F2AEDF8` |
+| Runner | `frontend/scripts/studio-integration.mjs` |
+| Report | `.testnet/studio-report.json` (gitignored; contains tx evidence) |
+
+Result: **20/20 integration scenarios and 14/14 adversarial calls passed**, plus a live
+two-party evidence check on the QA license after the suite:
+
+| Check | Result | Tx |
+| --- | --- | --- |
+| Creator submits appeal evidence | `FINISHED_WITH_RETURN`; creator slot populated | `0x18246efc233440b48b747738420be971552ee0a393adf7df525653005c533867` |
+| Licensee submits appeal evidence | `FINISHED_WITH_RETURN`; licensee slot populated | `0xee3a1655471c7c2bd553837630f2a61bf78035871ef9e059f022e7987fcde7b4` |
+
+The QA license remained `APPEALED` with both notes visible; the resolver was not forced,
+because the original three-day appeal window had not elapsed. Direct-mode tests cover the
+post-window ruling and settlement paths, including time travel.
+
+The QA deploy's `get_config` returned the expected economics and `config_version: 0`; a
+request on the QA instance returned `terms_snapshot` with `work_version: 1`,
+`config_version: 0`, bond 2000 bps and window 259200 seconds. The production deploy's
+`get_stats` returned `works: 0`, `licenses: 0`, `escrowed_wei: 0`.
+
+## Historical receipt (pre-hardening)
+
+> **Scope note.** This section covers the deployment made before the request-snapshot and
+two-party-evidence hardening. It proves the live transport, escrow, validator and appeal paths
+for that older bytecode. The current hardened deployment is documented above; its regression
+coverage is the 34-test direct suite documented in [STEWARD_FIX.md](STEWARD_FIX.md).
+Do not treat the old QA address below as evidence for the new snapshot fields.
+
+<details>
+<summary><strong>Old deployment details and transaction table</strong></summary>
+
+### Deployment under test
 
 | Item | Value |
 | --- | --- |
@@ -111,3 +152,5 @@ limited fallback only for those two transfer methods in `frontend/src/lib/genlay
 
 The runner writes structured evidence to `.testnet/studio-report.json` and exits non-zero
 on the first failed assertion. Do not point it at the production registry.
+
+</details>

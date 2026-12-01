@@ -9,11 +9,11 @@ GenLayer validators read the evidence. The contract settles the money.
 
 [![GenLayer](https://img.shields.io/badge/GenLayer-Intelligent%20Contract-6C5CE7?style=flat-square)](https://genlayer.com)
 [![Studio](https://img.shields.io/badge/Studio-chain%2061999-111827?style=flat-square)](https://studio.genlayer.com)
-[![Tests](https://img.shields.io/badge/tests-23%20direct%20%C2%B7%2020%20live-0EA5E9?style=flat-square)](docs/STUDIO_TESTING.md)
+[![Tests](https://img.shields.io/badge/tests-34%20direct-0EA5E9?style=flat-square)](docs/STEWARD_FIX.md)
 [![License](https://img.shields.io/badge/license-MIT-16A34A?style=flat-square)](LICENSE)
 [![CI](https://github.com/rizqhika29/ascribe/actions/workflows/ci.yml/badge.svg)](https://github.com/rizqhika29/ascribe/actions/workflows/ci.yml)
 
-[GitHub](https://github.com/rizqhika29/ascribe) · [Live contract](https://explorer-studio.genlayer.com/address/0x427e39e1F9027BaF3202dd9CF65883111d53AdB9) · [Architecture](docs/ARCHITECTURE.md) · [Test evidence](docs/STUDIO_TESTING.md)
+[GitHub](https://github.com/rizqhika29/ascribe) · [Live contract](https://explorer-studio.genlayer.com/address/0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E) · [Architecture](docs/ARCHITECTURE.md) · [Test evidence](docs/STUDIO_TESTING.md) · [Steward fix](docs/STEWARD_FIX.md)
 
 </div>
 
@@ -38,6 +38,8 @@ Ascribe makes the license itself the product:
 | **Adjudication, not moderation** | Validators inspect the work and the requested use; a fixed policy maps facts to a verdict. |
 | **Settlement follows judgment** | Approval pays the creator. Refusal refunds the buyer, minus the review cost. |
 | **Bonded appeals** | Either party can challenge a verdict by posting a bond inside the window. |
+| **Frozen at funding** | A request snapshots its terms, restrictions and fee settings; later edits apply only to new requests. |
+| **Two-party record** | Both sides can add evidence while an appeal is open, and a late appeal still guarantees the responder a full response day. |
 
 ## The flow
 
@@ -58,11 +60,14 @@ flowchart LR
 2. **Request.** The buyer escrows at least the floor and states the intended use. They can
    link a derivative for inspection. The money sits in the contract, not in a wallet.
 3. **Adjudicate.** Anyone can trigger review. The contract fetches the work, the request,
-   and any derivative evidence, then asks validators for a structured verdict.
+   and any derivative evidence, then asks validators for a structured verdict against the
+   terms frozen at request time.
 4. **Finalize.** Once the appeal window closes, the settlement moves: creator payout,
-   treasury fee, or buyer refund.
-5. **Appeal.** Either party can post the exact bond inside the window. Resolution waits
-   until the window closes, so an early appellant cannot lock out the other side.
+   treasury fee, or buyer refund — using the fee settings frozen at request time.
+5. **Appeal.** Either party can post the exact bond inside the window; both parties can add
+   evidence until resolution. Resolution waits until the window closes and at least 24 hours
+   after the appeal is filed, so neither an early nor a last-minute appellant can lock out
+   the responder.
 
 ### The rubric
 
@@ -96,9 +101,9 @@ consensus-bound.
 | | |
 | --- | --- |
 | **Network** | GenLayer Studio, chain id `61999` |
-| **Contract** | [`0x427e39e1F9027BaF3202dd9CF65883111d53AdB9`](https://explorer-studio.genlayer.com/address/0x427e39e1F9027BaF3202dd9CF65883111d53AdB9) |
-| **Deploy tx** | `0xce6138a34c08f9af54466ce551f82116cb1d3fc063046dbc0371d92b4ab277c1` |
-| **Source SHA-256** | `d84fd71172ec181cb713a58fe2d7ac62bef44cc72bb75c6011f77c1aea869d93` |
+| **Contract** | [`0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E`](https://explorer-studio.genlayer.com/address/0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E) |
+| **Deploy tx** | `0xa72403badc229a92d2086fbb6f9d95d8e6f63d5642ad6ffc7615058c38992d1f` |
+| **Source SHA-256** | `e9ee0683d722f349162bad144d3db8e0afee0364bdda3ce2934fa3476f2aedf8` |
 | **Economics** | 250 bps platform · 100 bps review · 2000 bps appeal bond · 3-day window |
 | **Registry** | intentionally empty in production |
 
@@ -111,10 +116,11 @@ registry.
 
 | | |
 | --- | --- |
-| QA contract | `0x7a1ad9111dFD23bBE4315829df34120ab8bd1589` |
-| QA deploy tx | `0x19428fa6563923a12bc71e30d7c13ebc7d09f8c1b950d82aa2150aa18ee01336` |
+| QA contract | `0x638e2eB2d86878249c6935F6719Ca22a73B2B029` |
+| QA deploy tx | `0xc59edd65d36f82543fc6b7a85d87756fe0c3d089dd82173416b7cb2d3eecf5d3` |
 | Result | 20/20 scenarios passed; 14/14 adversarial calls finalized on-chain with `FINISHED_WITH_ERROR` |
 | Real adjudication | approved · similarity 10000 bps · compliance 10000 bps |
+| Two-party evidence | creator and licensee both submitted live; both slots populated |
 | Evidence | [`docs/STUDIO_TESTING.md`](docs/STUDIO_TESTING.md) |
 
 </details>
@@ -126,7 +132,7 @@ registry.
 ## Contract surface
 
 <details>
-<summary><strong>13 writes · 8 views</strong></summary>
+<summary><strong>14 writes · 8 views</strong></summary>
 
 ### Writes
 
@@ -140,8 +146,9 @@ registry.
 | `cancel_license(license_id)` | Licensee cancels before adjudication; escrow is credited back. |
 | `adjudicate(license_id)` | Permissionless. Runs the validator-reviewed review. |
 | `finalize(license_id)` | Permissionless after the appeal window. Moves the money. |
-| `appeal(license_id, reason, evidence_url)` | Payable. Exact bond required, inside the window. |
-| `resolve_appeal(license_id)` | Permissionless after the window closes. Re-adjudicates and settles the bond. |
+| `appeal(license_id, reason, evidence_url)` | Payable. Exact bond from the request snapshot, inside the window. |
+| `submit_appeal_evidence(license_id, url, note)` | Either party adds or replaces its evidence while the appeal is open. |
+| `resolve_appeal(license_id)` | Permissionless after the window closes. Re-adjudicates both evidence slots and settles the bond. |
 | `reclaim_lapsed_appeal(license_id)` | Permissionless after the seven-day grace period. Refunds fee and bond when no verdict is reachable. |
 | `withdraw()` | Pull-payment withdrawal of accrued credit. |
 | `withdraw_treasury(amount)` | Owner withdraws protocol fees. |
@@ -180,8 +187,8 @@ rather than a dashboard.
 
 - **Registry** — browse works, filter by title or creator, see live ledger totals.
 - **Work dialog** — media, terms, facts, and a license request form that enforces the floor.
-- **Verdict panel** — scores, checks, reasoning, appeal form, window-gated actions, and the
-  lapsed-appeal recovery action.
+- **Verdict panel** — scores, checks, reasoning, appeal form, two-party evidence form,
+  window-gated actions, and the lapsed-appeal recovery action.
 - **Register** — two-column editor with a live preview of the registry entry.
 - **Portfolio** — withdrawable credit, created works, party licenses, and lookup by id.
 - **No demo data** — empty states are real empty states; every number comes from the contract.
@@ -266,7 +273,7 @@ The frontend is a self-contained Vite app with its own `vercel.json`.
 Production defaults are committed in `frontend/.env.production`:
 
 ```bash
-VITE_ASCRIBE_ADDRESS=0x427e39e1F9027BaF3202dd9CF65883111d53AdB9
+VITE_ASCRIBE_ADDRESS=0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E
 VITE_CHAIN=studionet
 ```
 
@@ -284,7 +291,7 @@ vercel --prod   # production
 
 | Suite | What it proves | Result |
 | --- | --- | ---: |
-| Direct-mode | Escrow, payouts, policy overrides, appeals, access control, time gates, lapsed refund | **23/23** |
+| Direct-mode | Escrow, payouts, policy overrides, request snapshots, two-party evidence, access control, time gates, lapsed refund | **34/34** |
 | Hosted Studio | Real deployment, validator adjudication, appeal, cancellation, native withdrawal | **20/20** |
 | Adversarial | Unauthorized calls, wrong bond, duplicate appeal, early finalize/resolve/reclaim | **14/14 on-chain reverts** |
 
@@ -321,8 +328,9 @@ positive for the v0.4 storage decorator; schema validation and the direct suite 
   a signed message or an on-chain provenance link.
 - **Evidence is self-declared.** Validators inspect URLs the parties provide. Missing or private
   evidence weakens the verdict.
-- **Images, text, and pages.** The contract fetches up to two images and a text rendering.
-  Video and audio need an external transcript or thumbnail step.
+- **Images, text, and pages.** The contract fetches up to four images (work, derivative, and
+  one per appeal party) plus text renderings. Video and audio need an external transcript or
+  thumbnail step.
 - **LLM variance.** The rubric and validator tolerance reduce it, not to zero; appeal is the
   backstop.
 - **Asynchronous transfer delivery.** Credits are internal, but the final EOA transfer is an
