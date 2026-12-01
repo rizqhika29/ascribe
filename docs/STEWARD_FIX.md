@@ -25,6 +25,7 @@ a fresh deployment; the old address cannot be upgraded in place.
 | Party checks and settlement used `work.creator` from the live work row. | Settlement or party membership depended on mutable work state rather than the request. | `License.creator` is snapshotted at request time and is the only creator used by appeal, settlement and portfolio queries. |
 | Only the appellant could provide an appeal URL. The resolver had one `appeal_evidence_url`. | The other party had no on-chain path to answer the appeal before resolution. | Each party has its own evidence slot and `submit_appeal_evidence` accepts a URL and/or note while the appeal is `APPEALED`. The resolver includes both slots. |
 | There was no immutable version marker. | Auditors could see fields but had no compact commitment covering the request terms and config. | `work.version` increments on every terms edit, `config_version` increments on every `configure`, and each request stores a deterministic `snapshot_fingerprint` over the request inputs, terms, restrictions and config. |
+| An appeal filed at the last moment could be resolved as soon as the original window closed. | The responding party had little or no practical time to answer before a new ruling. | `appeal` raises the resolution gate to at least 24 hours after filing; the filing window itself still closes at the original deadline. |
 
 ## Corrected source
 

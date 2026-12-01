@@ -148,7 +148,7 @@ registry.
 | `finalize(license_id)` | Permissionless after the appeal window. Moves the money. |
 | `appeal(license_id, reason, evidence_url)` | Payable. Exact bond from the request snapshot, inside the window. |
 | `submit_appeal_evidence(license_id, url, note)` | Either party adds or replaces its evidence while the appeal is open. |
-| `resolve_appeal(license_id)` | Permissionless after the window closes. Re-adjudicates both evidence slots and settles the bond. |
+| `resolve_appeal(license_id)` | Permissionless after the window and responder day. Re-adjudicates both evidence slots and settles the bond. |
 | `reclaim_lapsed_appeal(license_id)` | Permissionless after the seven-day grace period. Refunds fee and bond when no verdict is reachable. |
 | `withdraw()` | Pull-payment withdrawal of accrued credit. |
 | `withdraw_treasury(amount)` | Owner withdraws protocol fees. |
@@ -315,8 +315,9 @@ positive for the v0.4 storage decorator; schema validation and the direct suite 
   contract decides. This narrows prompt-injection blast radius and keeps outcomes auditable.
 - **Escrow before review.** Adjudication has a cost, so the fee is committed first. Refusal
   still compensates the review.
-- **Bonded appeals with a closing window.** Resolution waits for the window, so an early
-  appellant cannot lock out the other party. A stalled appeal has a bounded, neutral refund.
+- **Bonded appeals with a closing window.** Resolution waits for the window and a full day
+  after filing, so neither an early nor a last-minute appellant can lock out the other party.
+  A stalled appeal has a bounded, neutral refund.
 - **Consensus-bound money, display-only prose.** Only validator-checked fields move funds;
   unvalidated reasoning never enters the appeal prompt.
 - **Pull payments.** Credits are withdrawn, never pushed, so settlement cannot be griefed.
