@@ -29,6 +29,16 @@ The QA license remained `APPEALED` with both notes visible; the resolver was not
 because the original three-day appeal window had not elapsed. Direct-mode tests cover the
 post-window ruling and settlement paths, including time travel.
 
+A live snapshot probe followed. The creator updated `work_1` after the request: version `1`
+to `2`, terms replaced, floor `0.01` to `0.02` GEN. The same `lic_1` still reports snapshot
+`work_version: 1`, the original terms, the original `0.01` GEN floor and the unchanged
+fingerprint `0x52c9469de2b2a734` (tx
+`0xb2b04d4c0244520c50f4ff78e8257f83da7a09aca79d1dffedabff7025dcf138`).
+
+Deployed source was read back from both QA and production with `genlayer code`; after stripping
+the CLI's two trailing newlines, both match the tested local source SHA-256
+`E9EE0683D722F349162BAD144D3DB8E0AFEE0364BDDA3CE2934FA3476F2AEDF8`.
+
 The QA deploy's `get_config` returned the expected economics and `config_version: 0`; a
 request on the QA instance returned `terms_snapshot` with `work_version: 1`,
 `config_version: 0`, bond 2000 bps and window 259200 seconds. The production deploy's
@@ -39,7 +49,7 @@ request on the QA instance returned `terms_snapshot` with `work_version: 1`,
 > **Scope note.** This section covers the deployment made before the request-snapshot and
 two-party-evidence hardening. It proves the live transport, escrow, validator and appeal paths
 for that older bytecode. The current hardened deployment is documented above; its regression
-coverage is the 34-test direct suite documented in [STEWARD_FIX.md](STEWARD_FIX.md).
+coverage is the 33-test direct suite documented in [STEWARD_FIX.md](STEWARD_FIX.md).
 Do not treat the old QA address below as evidence for the new snapshot fields.
 
 <details>

@@ -60,8 +60,8 @@ a fresh deployment; the old address cannot be upgraded in place.
 
 ## Checks requested by the steward
 
-The direct suite is deterministic and uses mocked web/LLM responses. It now has 34 tests
-(23 pre-existing + 11 regressions).
+The direct suite is deterministic and uses mocked web/LLM responses. It now has 33 tests
+(22 pre-existing + 11 regressions).
 
 | Check | Test |
 | --- | --- |
@@ -89,12 +89,14 @@ Run them with:
 
 ```bash
 pytest -q
+pytest -q tests/direct/test_ascribe.py -k "(snapshot or frozen or late_appeal or evidence) and not validator"
 ```
 
 Current result:
 
 ```text
-34 passed
+33 passed
+11 passed (steward-focused subset)
 ```
 
 Frontend verification:
@@ -136,6 +138,11 @@ live follow-up on the QA license submitted evidence from both parties:
 - licensee: `0xee3a1655471c7c2bd553837630f2a61bf78035871ef9e059f022e7987fcde7b4`
 
 Both transactions returned `FINISHED_WITH_RETURN`, and the license exposed the two notes in
-`creator_evidence` and `licensee_evidence`. The production deploy returned `works: 0`,
-`licenses: 0` and `escrowed_wei: 0`. See [STUDIO_TESTING.md](STUDIO_TESTING.md) for the
-receipt. The frontend production default now points at the clean production address.
+`creator_evidence` and `licensee_evidence`. A final live probe edited `work_1` to version `2`
+with new terms and a `0.02` GEN floor; `lic_1` stayed on snapshot version `1`, the old terms,
+the old floor and fingerprint `0x52c9469de2b2a734` (tx
+`0xb2b04d4c0244520c50f4ff78e8257f83da7a09aca79d1dffedabff7025dcf138`). The production
+deploy returned `works: 0`, `licenses: 0` and `escrowed_wei: 0`. The source read back from
+both QA and production hashes to the tested source after stripping two CLI newlines. See
+[STUDIO_TESTING.md](STUDIO_TESTING.md) for the receipt. The frontend production default now
+points at the clean production address.

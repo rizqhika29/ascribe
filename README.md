@@ -9,7 +9,7 @@ GenLayer validators read the evidence. The contract settles the money.
 
 [![GenLayer](https://img.shields.io/badge/GenLayer-Intelligent%20Contract-6C5CE7?style=flat-square)](https://genlayer.com)
 [![Studio](https://img.shields.io/badge/Studio-chain%2061999-111827?style=flat-square)](https://studio.genlayer.com)
-[![Tests](https://img.shields.io/badge/tests-34%20direct-0EA5E9?style=flat-square)](docs/STEWARD_FIX.md)
+[![Tests](https://img.shields.io/badge/tests-33%20direct-0EA5E9?style=flat-square)](docs/STEWARD_FIX.md)
 [![License](https://img.shields.io/badge/license-MIT-16A34A?style=flat-square)](LICENSE)
 [![CI](https://github.com/rizqhika29/ascribe/actions/workflows/ci.yml/badge.svg)](https://github.com/rizqhika29/ascribe/actions/workflows/ci.yml)
 
@@ -121,6 +121,7 @@ registry.
 | Result | 20/20 scenarios passed; 14/14 adversarial calls finalized on-chain with `FINISHED_WITH_ERROR` |
 | Real adjudication | approved · similarity 10000 bps · compliance 10000 bps |
 | Two-party evidence | creator and licensee both submitted live; both slots populated |
+| Frozen snapshot | work edit bumped `work_1` to v2 and changed terms/floor; `lic_1` stayed on v1 terms, v1 floor and the same fingerprint |
 | Evidence | [`docs/STUDIO_TESTING.md`](docs/STUDIO_TESTING.md) |
 
 </details>
@@ -291,7 +292,7 @@ vercel --prod   # production
 
 | Suite | What it proves | Result |
 | --- | --- | ---: |
-| Direct-mode | Escrow, payouts, policy overrides, request snapshots, two-party evidence, access control, time gates, lapsed refund | **34/34** |
+| Direct-mode | Escrow, payouts, policy overrides, request snapshots, two-party evidence, access control, time gates, lapsed refund | **33/33** |
 | Hosted Studio | Real deployment, validator adjudication, appeal, cancellation, native withdrawal | **20/20** |
 | Adversarial | Unauthorized calls, wrong bond, duplicate appeal, early finalize/resolve/reclaim | **14/14 on-chain reverts** |
 
