@@ -13,7 +13,7 @@ GenLayer validators read the evidence. The contract settles the money.
 [![License](https://img.shields.io/badge/license-MIT-16A34A?style=flat-square)](LICENSE)
 [![CI](https://github.com/rizqhika29/ascribe/actions/workflows/ci.yml/badge.svg)](https://github.com/rizqhika29/ascribe/actions/workflows/ci.yml)
 
-[GitHub](https://github.com/rizqhika29/ascribe) · [Live contract](https://explorer-studio.genlayer.com/address/0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E) · [Architecture](docs/ARCHITECTURE.md) · [Test evidence](docs/STUDIO_TESTING.md) · [Steward fix](docs/STEWARD_FIX.md)
+[GitHub](https://github.com/rizqhika29/ascribe) · [Live contract](https://explorer-studio.genlayer.com/address/0x638e2eB2d86878249c6935F6719Ca22a73B2B029) · [Architecture](docs/ARCHITECTURE.md) · [Test evidence](docs/STUDIO_TESTING.md) · [Steward fix](docs/STEWARD_FIX.md)
 
 </div>
 
@@ -98,31 +98,28 @@ consensus-bound.
 
 ## Live on GenLayer Studio
 
+The address below is the **latest deployed build exercised by the live steward tests**. It is
+deliberately not empty: the registry holds the test works and licenses cited below.
+
 | | |
 | --- | --- |
 | **Network** | GenLayer Studio, chain id `61999` |
-| **Contract (latest production)** | [`0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E`](https://explorer-studio.genlayer.com/address/0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E) |
-| **Deploy tx** | `0xa72403badc229a92d2086fbb6f9d95d8e6f63d5642ad6ffc7615058c38992d1f` |
+| **Contract (latest tested)** | [`0x638e2eB2d86878249c6935F6719Ca22a73B2B029`](https://explorer-studio.genlayer.com/address/0x638e2eB2d86878249c6935F6719Ca22a73B2B029) |
+| **Deploy tx** | `0xc59edd65d36f82543fc6b7a85d87756fe0c3d089dd82173416b7cb2d3eecf5d3` |
 | **Source SHA-256** | `e9ee0683d722f349162bad144d3db8e0afee0364bdda3ce2934fa3476f2aedf8` |
 | **Economics** | 250 bps platform · 100 bps review · 2000 bps appeal bond · 3-day window |
 | **Frontend default** | hardcoded fallback in `frontend/src/App.tsx`; also set in `frontend/.env.production` |
-| **Registry** | intentionally empty in production |
+| **Registry** | live test data: `work_2`, `lic_3`, and the two-party evidence record |
 
 The frontend uses this address even if a host forgets to inject
 `VITE_ASCRIBE_ADDRESS`. A Vercel dashboard variable still takes precedence, so remove any
 stale value there before redeploying.
 
-The production registry is left clean on purpose. Live verification ran against an isolated
-QA deployment of the **same source bytes**, so test fixtures never entered the production
-registry.
-
 <details>
-<summary><strong>QA instance used for live tests (test data only)</strong></summary>
+<summary><strong>Live results on this contract</strong></summary>
 
 | | |
 | --- | --- |
-| QA contract | `0x638e2eB2d86878249c6935F6719Ca22a73B2B029` |
-| QA deploy tx | `0xc59edd65d36f82543fc6b7a85d87756fe0c3d089dd82173416b7cb2d3eecf5d3` |
 | Result | 20/20 scenarios passed; 14/14 adversarial calls finalized on-chain with `FINISHED_WITH_ERROR` |
 | Real adjudication | approved · similarity 10000 bps · compliance 10000 bps |
 | Two-party evidence | creator and licensee both submitted live; both slots populated |
@@ -132,9 +129,24 @@ registry.
 
 </details>
 
+<details>
+<summary><strong>Clean production deployment (not the frontend default)</strong></summary>
+
+| | |
+| --- | --- |
+| Production contract | `0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E` |
+| Production deploy tx | `0xa72403badc229a92d2086fbb6f9d95d8e6f63d5642ad6ffc7615058c38992d1f` |
+| Registry | intentionally empty |
+
+The clean production address shares the same source bytes as the tested deployment. It remains
+available for a production launch without test fixtures; it is not the default while this build
+points at the verified test instance.
+
+</details>
+
 > [!IMPORTANT]
-> Production and QA have identical contract code. The QA address exists only to keep test
-> fixtures out of the production registry.
+> Both addresses run identical contract code. `0x638e…` carries the live test fixtures and is
+> the current frontend default; `0x2E9B…` is the clean production deployment.
 
 ## Contract surface
 
@@ -280,7 +292,7 @@ The frontend is a self-contained Vite app with its own `vercel.json`.
 Production defaults are committed in `frontend/.env.production`:
 
 ```bash
-VITE_ASCRIBE_ADDRESS=0x2E9B9e9a15dC5e9D5a2849B9BE4a43CC9fd4da2E
+VITE_ASCRIBE_ADDRESS=0x638e2eB2d86878249c6935F6719Ca22a73B2B029
 VITE_CHAIN=studionet
 ```
 
