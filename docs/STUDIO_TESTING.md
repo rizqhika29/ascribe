@@ -17,6 +17,28 @@ registry is still empty.
 | Runner | `frontend/scripts/studio-integration.mjs` |
 | Report | `.testnet/studio-report.json` (gitignored; contains tx evidence) |
 
+### Focused real-wallet steward run (latest)
+
+This run used three funded EOA wallets on StudioNet, not direct-mode mocks. Every write below
+was signed by the named wallet and finalized on-chain; the contract is the deployed QA address
+above. The browser UI was not involved, so no wallet extension was needed.
+
+| Call | Wallet | Result | Tx |
+| --- | --- | --- | --- |
+| `register_work` (`work_2`) | creator | `FINISHED_WITH_RETURN` | `0x8f44b89ae776b61b2856d36cef4fbc0453edbf84825466fc3f4888dfdbfb82a6` |
+| `request_license` (`lic_3`, 0.01 GEN) | buyer | `FINISHED_WITH_RETURN`; status `PENDING` | `0x4af6395c76e6973afdd0fa17ab0475607165d8fe61a31a61eb78dddf862278d2` |
+| `update_work` after funding (v1 → v2) | creator | `FINISHED_WITH_RETURN` | `0x0ec81eaac809b92cab7da2591ed7d3f0c9e606569d12a3cf5d31d9a019f15e00` |
+| `adjudicate` | outsider | `FINISHED_WITH_RETURN`; `APPROVED` | `0x6c65161e92bff21aa7576c762124b86a690c2c8154b6f768744c93287f18c50f` |
+| `appeal` (0.002 GEN bond) | creator | `FINISHED_WITH_RETURN`; `APPEALED` | `0xf4bf819ccaa15cf1dc2e34cf8fd0a12ded770f17586a774f44217f46717c0add` |
+| `submit_appeal_evidence` | creator | `FINISHED_WITH_RETURN`; creator slot populated | `0xac33dbb34e39b00001d983a94e213935246d20a90f85c5dca756dfeac2845689` |
+| `submit_appeal_evidence` | buyer | `FINISHED_WITH_RETURN`; licensee slot populated | `0xac944f601a033679a535740d8db097470cffe382187df45ec79ace5347628e60` |
+| `resolve_appeal` before the window | outsider | `FINISHED_WITH_ERROR`; appeal stayed open | `0x09dd987b3f3c92bf08b4166757139833d65be69295fee6b26191f75e9082d205` |
+
+After the creator changed `work_2` to version `2`, terms pointing at resale/training and a
+`0.02` GEN floor, `lic_3` still held its original snapshot: version `1`, the original
+editorial terms, the original `0.01` GEN floor and fingerprint `0x3673cf72687e35c5`.
+The two evidence slots remained populated and the early resolver was rejected.
+
 Result: **20/20 integration scenarios and 14/14 adversarial calls passed**, plus a live
 two-party evidence check on the QA license after the suite:
 

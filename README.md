@@ -122,6 +122,7 @@ registry.
 | Real adjudication | approved · similarity 10000 bps · compliance 10000 bps |
 | Two-party evidence | creator and licensee both submitted live; both slots populated |
 | Frozen snapshot | work edit bumped `work_1` to v2 and changed terms/floor; `lic_1` stayed on v1 terms, v1 floor and the same fingerprint |
+| Real-wallet steward run | `work_2` → `lic_3`: v2 edit left snapshot at v1; 0.002 GEN appeal, both evidence slots, early resolve reverted |
 | Evidence | [`docs/STUDIO_TESTING.md`](docs/STUDIO_TESTING.md) |
 
 </details>
